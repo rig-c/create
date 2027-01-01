@@ -1,13 +1,12 @@
-import { createHash } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
-import { existsSync, readFileSync, readdirSync, statSync } from './check-reads.ts';
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 
-import { writeAgentGuide } from './agent-guide.ts';
+import { AGENT_REFERENCE, CLAUDE_MD, expectedAgentGuideFiles } from './agent-guide.ts';
 import { CURRENT_EXAMPLE_GENERATOR, GENERATOR_PROVENANCE_SPEC, hasValidGeneratorProvenance } from './generator-provenance.ts';
 import { commandSpawnError, spawnCommandSync } from './git-spawn.ts';
 import { CREATE_PACKAGE, initDependencies } from './pins.ts';
-import { readVerbatim } from './record-input.ts';
+import { artworkFor, sameArtworkFor, type PaintingOption, type SameArtworkOptions } from './init-artwork.ts';
+import { prepareInitDestination } from './init-destination.ts';
 import { refuse, USAGE_EXIT } from './refusal.ts';
 import { CHOICE_ORDER_SPEC } from './stages.ts';
 import { readTemplate, type JsonObject } from './templates.ts';
@@ -17,6 +16,9 @@ import { paintingRegistrationNotice } from './painting-opacity.ts';
 import { OUTPUTS_IGNORE } from './writer-commit-paths.ts';
 import { recordCreationTime } from './derived-plan.ts';
 import { shellWord } from './shell-word.ts';
+
+export { sameArtworkFor, type PaintingOption, type SameArtworkOptions };
+export { checkTarget } from './init-destination.ts';
 
 export const INTERVIEW_DOC_URL = 'https://github.com/rig-c/create/blob/main/docs/INTERVIEW.md';
 
@@ -39,70 +41,6 @@ export interface InitOptions {
   painting?: PaintingOption;
   /** Internal generator identity to bind to the painting registered by init. */
   generatorProvenance?: typeof CURRENT_EXAMPLE_GENERATOR;
-}
-
-export interface SameArtworkOptions {
-  /** Where sibling projects live; default the new project's parent folder. */
-  projectsRoot?: string | undefined;
-  /** A file saying why this is a new project for an artwork another project already binds. */
-  sameArtworkReason?: string | undefined;
-  /** The input index being registered; default 0. */
-  index?: number | undefined;
-}
-
-export interface PaintingOption extends SameArtworkOptions {
-  file: string;
-  origin: string;
-}
-
-interface Artwork {
-  readonly path: string;
-  readonly bytes: Buffer;
-  readonly entry: JsonObject & { sha256: string };
-  readonly same: JsonObject | null;
-}
-
-/**
- * One artwork is one project (create#285, create#291): refuse before writing anything when a
- * project directly under the projects root binds an input with the painting's sha256, unless a reason is given.
- */
-export function sameArtworkFor(dir: string, name: string, sha256: string, now: number, options: SameArtworkOptions = {}): JsonObject | null {
-  const root = resolve(options.projectsRoot ?? dirname(dir));
-  let siblings: string[] = [];
-  try { siblings = readdirSync(root).sort(); } catch {
-    if (options.projectsRoot !== undefined) refuse('INIT_ARTWORK_USAGE', `--projects-root ${root}: not a readable folder`, USAGE_EXIT);
-  }
-  const matches = siblings.filter(sibling => {
-    if (resolve(root, sibling) === dir) return false;
-    let record: unknown;
-    try { record = JSON.parse(readFileSync(join(root, sibling, 'project.json'), 'utf8')); } catch { return false; }
-    const inputs = record !== null && typeof record === 'object' && 'inputs' in record && Array.isArray(record.inputs) ? record.inputs as unknown[] : [];
-    return inputs.some(input => input !== null && typeof input === 'object' && (input as JsonObject).sha256 === sha256);
-  });
-  if (matches.length > 0 && options.sameArtworkReason === undefined) {
-    refuse('INIT_ARTWORK_EXISTS', `inputs[${options.index ?? 0}]: ${name} (sha256 ${sha256}) is already an input of ${matches.join(', ')} under ${root}; continue in that existing project as a new version; restart there inherits its correction ledger. A new project is only for different artwork or a different rig kind (--same-artwork-reason <file> for the latter); do not copy the artwork to bypass this refusal`);
-  }
-  if (options.sameArtworkReason !== undefined) {
-    if (matches.length === 0) refuse('INIT_ARTWORK_USAGE', `--same-artwork-reason: no project under ${root} binds ${name}; drop the reason`, USAGE_EXIT);
-    const reason = readVerbatim(options.sameArtworkReason).trim();
-    if (!reason) refuse('INIT_ARTWORK_USAGE', '--same-artwork-reason: the reason file is empty; say why this artwork needs a second project', USAGE_EXIT);
-    return { reason, at: new Date(now).toISOString(), projects: matches };
-  }
-  return null;
-}
-
-function artworkFor(dir: string, painting: PaintingOption, now: number): Artwork {
-  let bytes: Buffer;
-  try {
-    if (!statSync(painting.file).isFile()) throw new Error('not a file');
-    bytes = readFileSync(painting.file);
-  } catch { refuse('INIT_ARTWORK_USAGE', `--painting ${painting.file}: not a readable file`, USAGE_EXIT); }
-  const name = basename(painting.file);
-  if (name.startsWith('.') || name === 'references') refuse('INIT_ARTWORK_USAGE', `--painting ${painting.file}: name the painting file so it can sit in inputs/`, USAGE_EXIT);
-  const sha256 = createHash('sha256').update(bytes).digest('hex');
-  const same = sameArtworkFor(dir, name, sha256, now, painting);
-  const path = `inputs/${name}`;
-  return { path, bytes, same, entry: { path, sha256, bytes: bytes.length, origin: painting.origin, at: new Date(now).toISOString() } };
 }
 
 export interface InitResult {
@@ -133,18 +71,6 @@ export function run(cmd: string[], cwd: string): { ok: boolean; out: string } {
   return { ok: proc.exitCode === 0, out };
 }
 
-export function checkTarget(dir: string): void {
-  if (!existsSync(dir)) return;
-  if (!statSync(dir).isDirectory()) {
-    refuse('INIT_NOT_A_DIRECTORY', `${dir} exists and is not a directory`);
-  }
-  const entries = readdirSync(dir).sort();
-  if (entries.length > 0) {
-    const shown = entries.slice(0, 5).join(', ') + (entries.length > 5 ? ', …' : '');
-    refuse('INIT_DIR_NOT_EMPTY', `${dir} is not empty (${entries.length} entries: ${shown})`);
-  }
-}
-
 /** The record init writes, and restart starts from: the template with its contracts adopted at `now`. */
 export function freshProjectRecord(name: string, now: number): JsonObject {
   const record = readTemplate('project.json');
@@ -158,14 +84,18 @@ export function freshProjectRecord(name: string, now: number): JsonObject {
   return record;
 }
 
-export function writePackageJson(dir: string, name: string): void {
+function pinnedPackageJson(name: string): string {
   const pkg = {
     name: packageNameFor(name),
     private: true,
     type: 'module',
     dependencies: initDependencies(),
   };
-  writeFileSync(join(dir, 'package.json'), `${JSON.stringify(pkg, null, 2)}\n`);
+  return `${JSON.stringify(pkg, null, 2)}\n`;
+}
+
+export function writePackageJson(dir: string, name: string): void {
+  writeFileSync(join(dir, 'package.json'), pinnedPackageJson(name));
 }
 
 export function gitIdentityArgs(dir: string): { args: string[]; fallback: boolean } {
@@ -190,7 +120,7 @@ export function hasGitIdentity(dir: string): boolean {
  */
 export function initProject(target: string, options: InitOptions): InitResult {
   const dir = resolve(target);
-  checkTarget(dir);
+  const prepareDestination = prepareInitDestination(dir);
   const name = basename(dir);
   const artwork = options.painting === undefined ? null : artworkFor(dir, options.painting, options.now);
   const paintingWarning = artwork ? paintingRegistrationNotice(dir, artwork.path, artwork.bytes, options.now) : undefined;
@@ -215,57 +145,65 @@ export function initProject(target: string, options: InitOptions): InitResult {
     }
   }
 
-  mkdirSync(dir, { recursive: true });
-  const written: string[] = [];
+  const recordBytes = `${JSON.stringify(record, null, 2)}\n`;
+  const packageBytes = pinnedPackageJson(name);
+  const guide = expectedAgentGuideFiles();
+  const shouldInstall = options.install;
 
+  const destination = prepareDestination();
+  const write = (path: string, bytes: string | Buffer): void => {
+    writeFileSync(join(destination, path), bytes, { flag: 'wx' });
+  };
+  // Claim the record before creating any other entries in an existing empty directory.
+  write('project.json', recordBytes);
+  const written: string[] = [];
+  mkdirSync(join(destination, 'inputs'));
   if (artwork !== null) {
-    mkdirSync(join(dir, 'inputs'), { recursive: true });
-    writeFileSync(join(dir, artwork.path), artwork.bytes);
+    write(artwork.path, artwork.bytes);
     written.push(artwork.path);
   }
-  writeFileSync(join(dir, 'project.json'), `${JSON.stringify(record, null, 2)}\n`);
   written.push('project.json');
-  writePackageJson(dir, name);
+  write('package.json', packageBytes);
   written.push('package.json');
-  writeFileSync(join(dir, '.gitignore'), GITIGNORE);
+  write('.gitignore', GITIGNORE);
   written.push('.gitignore');
 
   for (const sub of TRACKED_EMPTY_DIRS) {
-    mkdirSync(join(dir, sub), { recursive: true });
-    writeFileSync(join(dir, sub, '.gitkeep'), '');
+    mkdirSync(join(destination, sub));
+    write(`${sub}/.gitkeep`, '');
     written.push(`${sub}/.gitkeep`);
   }
-  for (const sub of IGNORED_DIRS) {
-    mkdirSync(join(dir, sub), { recursive: true });
-  }
+  for (const sub of IGNORED_DIRS) mkdirSync(join(destination, sub));
 
-  written.push(...writeAgentGuide(dir));
+  for (const [path, bytes] of guide) write(path, bytes);
+  write('CLAUDE.md', CLAUDE_MD);
+  written.push('AGENTS.md', 'CLAUDE.md', AGENT_REFERENCE);
 
   // An install failure does not stop init: the project and its first commit
   // are still made (without bun.lock), so the recovery is to run `bun install`
   // in the project and commit bun.lock — never to delete it and start again.
   let installError: string | null = null;
-  if (options.install) {
-    const install = run([process.execPath, 'install'], dir);
+  if (shouldInstall) {
+    const install = run([process.execPath, 'install'], destination);
     if (install.ok) written.push('bun.lock');
     else installError = install.out;
   }
 
-  const gitInit = run(['git', 'init', '-q'], dir);
+  const gitInit = run(['git', 'init', '-q'], destination);
   if (!gitInit.ok) refuse('INIT_GIT_FAILED', `git init failed in ${dir}\n${gitInit.out}`);
 
-  const add = run(['git', 'add', '--', ...written], dir);
+  const add = run(['git', 'add', '--', ...written], destination);
   if (!add.ok) refuse('INIT_GIT_FAILED', `git add failed in ${dir}\n${add.out}`);
 
-  const identity = gitIdentityArgs(dir);
-  const commit = run(['git', ...identity.args, 'commit', '-q', '-m', `Create project ${name}`], dir);
+  const identity = gitIdentityArgs(destination);
+  const commit = run(['git', ...identity.args, 'commit', '-q', '-m', `Create project ${name}`], destination);
   if (!commit.ok) refuse('INIT_GIT_FAILED', `git commit failed in ${dir}\n${commit.out}`);
 
-  const head = run(['git', 'rev-parse', '--short', 'HEAD'], dir);
+  const head = run(['git', 'rev-parse', '--short', 'HEAD'], destination);
   return {
     dir,
     name,
-    installed: options.install && installError === null,
+    installed: shouldInstall && installError === null,
     installError,
     committed: written,
     commit: head.out,

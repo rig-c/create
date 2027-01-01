@@ -1,15 +1,16 @@
-import { randomUUID } from 'node:crypto';
-import { existsSync, lstatSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { lstatSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { startJobHost, type JobHostAttachFailure, type JobHostOptions, type JobHostReuseBinding, type JobOwnerHost, type JobPublicationReader } from '@rig-c/review/job-host';
 import { relocatedReviewJobRemedy } from './check-review-comments.ts';
-import { shellWord } from './job-acts.ts';
+import { shellWord } from './shell-word.ts';
 import { hostPortRefuses } from './job-host-state.ts';
 import { reportOwnerSubmitRefusal } from './job-refusal.ts';
-import { jobHostStateRoot, privateJson, type JobIdentity, type WriterBinding } from './job-outbox.ts';
+import { JOB_BINDING_FILE, jobHostStateRoot, type JobIdentity, type WriterBinding } from './job-outbox.ts';
 import { currentJobIdentity } from './job-publication.ts';
 import { refuse } from './refusal.ts';
+import { closeFileObject, closeFileUnchanged, readCloseFile } from './job-close-host-files.ts';
+import { retireStoppedCloseHost, type StoppedCloseAttachment } from './job-close-host-retirement.ts';
 
 function isAttachRefused(error: unknown): error is Extract<JobHostAttachFailure, { code: 'JOB_HOST_ATTACH_REFUSED' }> {
   return typeof error === 'object' && error !== null
@@ -82,11 +83,29 @@ export function closeHostOptions(binding: WriterBinding): JobHostOptions {
 }
 
 export function assertStoredCloseBinding(root: string, binding: WriterBinding): void {
+  storedCloseInputs(root, binding);
+}
+
+function malformedCloseBinding(): never {
+  refuse('JOB_BINDING_INVALID', 'project.json: malformed private live-job binding; reopen the job through rig-create job open');
+}
+
+function changedCloseBinding(): never {
+  refuse('JOB_BINDING_INVALID', 'project.json: private live-job binding changed during close; restore the writer-owned binding');
+}
+
+function unsafePathText(value: string): boolean {
+  return value.includes('\0') || /[\uD800-\uDFFF]/u.test(value);
+}
+
+function storedCloseProject(root: string, binding: WriterBinding) {
   const identity = binding.identity as Partial<JobIdentity> | null | undefined;
   if (
     typeof identity !== 'object' || identity === null
     || typeof identity.root !== 'string'
     || typeof identity.stateDir !== 'string'
+    || unsafePathText(identity.root) || unsafePathText(identity.stateDir)
+    || typeof binding.jobId !== 'string' || unsafePathText(binding.jobId) || binding.jobId.includes('/')
     || typeof identity.fingerprint !== 'string'
     || typeof identity.reviewer !== 'object' || identity.reviewer === null
     || typeof identity.reviewer.id !== 'string'
@@ -97,18 +116,17 @@ export function assertStoredCloseBinding(root: string, binding: WriterBinding): 
     || typeof identity.apiSchema !== 'string'
     || typeof identity.actSchema !== 'string'
     || typeof identity.enumeratorVersion !== 'string'
-  ) {
-    refuse('JOB_BINDING_INVALID', 'project.json: malformed private live-job binding; reopen the job through rig-create job open');
-  }
+  ) malformedCloseBinding();
   if (identity.root !== root) {
     const remedy = relocatedReviewJobRemedy(root, identity)?.message ?? 'restore the bound host configuration, then run rig-create job close';
     refuse('JOB_HOST_REUSE_MISMATCH', `project.json: root expected=${JSON.stringify(identity.root)} found=${JSON.stringify(root)}. ${remedy}`);
   }
-  let project: { review_job?: unknown };
+  const projectPath = join(root, 'project.json');
+  let projectFile: ReturnType<typeof readCloseFile>;
+  let project: ReturnType<typeof closeFileObject>;
   try {
-    const parsed: unknown = JSON.parse(readFileSync(join(root, 'project.json'), 'utf8'));
-    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) throw Error();
-    project = parsed as { review_job?: unknown };
+    projectFile = readCloseFile(projectPath);
+    project = closeFileObject(projectFile);
   } catch {
     refuse('PROJECT_JSON_INVALID', 'project.json: project record is not a JSON object');
   }
@@ -131,6 +149,25 @@ export function assertStoredCloseBinding(root: string, binding: WriterBinding): 
   if (!binding.listenerIncarnation) {
     refuse('JOB_HOST_REUSE_MISMATCH', 'project.json: listenerIncarnation expected=a bound listener found=absent in the private binding; reopen the live job through rig-create job open, then run rig-create job close');
   }
+  return { projectPath, projectFile };
+}
+
+function storedCloseInputs(root: string, binding: WriterBinding): () => void {
+  const { projectPath, projectFile } = storedCloseProject(root, binding);
+  const bindingPath = join(root, JOB_BINDING_FILE);
+  let bindingFile: ReturnType<typeof readCloseFile>;
+  let stored: unknown;
+  try {
+    bindingFile = readCloseFile(bindingPath, true);
+    if (bindingFile) stored = closeFileObject(bindingFile);
+  } catch { malformedCloseBinding(); }
+  if (bindingFile && !isDeepStrictEqual(stored, binding)) changedCloseBinding();
+  return () => {
+    if (!closeFileUnchanged(bindingPath, bindingFile, true)) changedCloseBinding();
+    if (!closeFileUnchanged(projectPath, projectFile)) {
+      refuse('JOB_BINDING_INVALID', 'project.json: record changed during close; retry against the current record');
+    }
+  };
 }
 
 function refuseCloseAttach(
@@ -182,10 +219,7 @@ function stoppedCloseHostOptions(binding: WriterBinding): JobHostOptions {
   };
 }
 
-type CloseAttachment =
-  | { kind: 'live'; host: JobOwnerHost }
-  | { kind: 'stopped-store'; host: JobOwnerHost; finish: () => void }
-  | { kind: 'absent-store' };
+type CloseAttachment = { kind: 'live'; host: JobOwnerHost } | StoppedCloseAttachment;
 
 /**
  * Close-only attachment boundary: uses the stored private binding's hook IDs and
@@ -197,16 +231,24 @@ export async function attachCreateJobForClose(
   binding: WriterBinding,
   startHost: (options: JobHostOptions) => Promise<JobOwnerHost> = startJobHost,
 ): Promise<JobOwnerHost> {
-  assertStoredCloseBinding(root, binding);
+  storedCloseProject(root, binding);
   let host: JobOwnerHost;
   try {
     host = await startHost(closeHostOptions(binding));
   } catch (error) {
     handleCloseStartError(root, binding, error);
   }
+  return checkedLiveCloseHost(host, binding);
+}
+
+function refuseCloseIncarnation(host: JobOwnerHost, binding: WriterBinding): never {
+  refuse('JOB_HOST_REUSE_MISMATCH', `project.json: host incarnation expected=${binding.jobId}@${binding.origin} found=${host.session.jobId}@${host.origin} reused=${host.reused}; restore the original live host before rig-create job close`);
+}
+
+function checkedLiveCloseHost(host: JobOwnerHost, binding: WriterBinding): JobOwnerHost {
   if (!host.reused || host.session.jobId !== binding.jobId || host.origin !== binding.origin) {
     host.stop();
-    refuse('JOB_HOST_REUSE_MISMATCH', `project.json: host incarnation expected=${binding.jobId}@${binding.origin} found=${host.session.jobId}@${host.origin} reused=${host.reused}; restore the original live host before rig-create job close`);
+    refuseCloseIncarnation(host, binding);
   }
   return host;
 }
@@ -216,33 +258,34 @@ export async function openJobForClose(
   binding: WriterBinding,
   startHost: (options: JobHostOptions) => Promise<JobOwnerHost>,
 ): Promise<CloseAttachment> {
-  assertStoredCloseBinding(root, binding);
-  let attachError: Extract<JobHostAttachFailure, { code: 'JOB_HOST_ATTACH_REFUSED' }>;
+  const checkUnchanged = storedCloseInputs(root, binding);
+  let attachError: Extract<JobHostAttachFailure, { code: 'JOB_HOST_ATTACH_REFUSED' }> | undefined;
+  let live: JobOwnerHost | undefined;
   try {
-    const host = await startHost(closeHostOptions(binding));
-    if (!host.reused || host.session.jobId !== binding.jobId || host.origin !== binding.origin) {
-      host.stop();
-      refuse('JOB_HOST_REUSE_MISMATCH', `project.json: host incarnation expected=${binding.jobId}@${binding.origin} found=${host.session.jobId}@${host.origin} reused=${host.reused}; restore the original live host before rig-create job close`);
-    }
-    return { kind: 'live', host };
+    live = checkedLiveCloseHost(await startHost(closeHostOptions(binding)), binding);
   } catch (error) {
     if (!isAttachRefused(error)) handleCloseStartError(root, binding, error);
     attachError = error;
   }
+  if (live) {
+    try { checkUnchanged(); }
+    catch (error) { live.stop(); throw error; }
+    return { kind: 'live', host: live };
+  }
+  if (!attachError) throw Error('missing close attachment result');
+  checkUnchanged();
 
   // A binding that matches the current pin and hooks can still restart its host via `job open`.
   if (!isRetiredCloseBinding(root, binding)) refuseCloseAttach(root, binding, attachError);
   if (binding.identity.fingerprint !== 'rig-create/live-review/1') {
     refuse('JOB_HOST_REUSE_MISMATCH', `project.json: fingerprint expected="rig-create/live-review/1" found=${JSON.stringify(binding.identity.fingerprint)}; restore the bound host configuration, then run rig-create job close`);
   }
-  if (!/^[a-f0-9]{64}$/.test(binding.fetchCapability)) {
-    refuse('JOB_BINDING_INVALID', 'project.json: malformed private live-job binding; reopen the job through rig-create job open');
-  }
-  let rootInfo;
-  try { rootInfo = lstatSync(root); } catch { refuseCloseAttach(root, binding, attachError); }
-  if (!rootInfo.isDirectory() || rootInfo.isSymbolicLink() || realpathSync(root) !== root) {
-    refuseCloseAttach(root, binding, attachError);
-  }
+  if (!/^[a-f0-9]{64}$/.test(binding.fetchCapability)) malformedCloseBinding();
+  const stopped = attachError;
+  const refuseAttach = () => refuseCloseAttach(root, binding, stopped);
+  try {
+    if (!lstatSync(root).isDirectory() || realpathSync(root) !== root) throw Error();
+  } catch { refuseAttach(); }
   let port: number;
   try {
     const parsedOrigin = new URL(binding.origin);
@@ -251,71 +294,18 @@ export async function openJobForClose(
       || parsedOrigin.origin !== binding.origin || !Number.isSafeInteger(port) || port <= 0 || port > 65535) {
       throw Error();
     }
-  } catch {
-    refuse('JOB_BINDING_INVALID', 'project.json: malformed private live-job binding; reopen the job through rig-create job open');
-  }
-  if (!await hostPortRefuses(port)) refuseCloseAttach(root, binding, attachError);
+  } catch { malformedCloseBinding(); }
+  if (!await hostPortRefuses(port)) refuseAttach();
+  checkUnchanged();
 
-  if (attachError.phase === 'state' && attachError.reason === 'missing') {
-    const canonicalStateDir = join(jobHostStateRoot(root), 'host');
-    if (binding.identity.stateDir !== canonicalStateDir || existsSync(join(canonicalStateDir, 'jobs.sqlite'))) {
-      refuseCloseAttach(root, binding, attachError);
-    }
-    return { kind: 'absent-store' };
-  }
-  if (attachError.phase === 'state' && attachError.reason === 'closed') {
-    const descriptorPath = join(binding.identity.stateDir, 'job-ui', `${binding.jobId}.json`);
-    if (existsSync(descriptorPath)) {
-      let descriptor: { jobId?: unknown; origin?: unknown; listenerIncarnation?: unknown };
-      try { descriptor = privateJson(descriptorPath) as { jobId?: unknown; origin?: unknown; listenerIncarnation?: unknown }; }
-      catch { refuseCloseAttach(root, binding, attachError); }
-      if (descriptor.jobId !== binding.jobId) {
-        refuse('JOB_HOST_REUSE_MISMATCH', `project.json: jobId expected=${JSON.stringify(binding.jobId)} found=${JSON.stringify(descriptor.jobId ?? null)}; restore the bound host configuration, then run rig-create job close`);
-      }
-      if (descriptor.origin !== binding.origin) {
-        refuse('JOB_HOST_REUSE_MISMATCH', `project.json: origin expected=${JSON.stringify(binding.origin)} found=${JSON.stringify(descriptor.origin ?? null)}; restore the bound host configuration, then run rig-create job close`);
-      }
-      if (descriptor.listenerIncarnation !== binding.listenerIncarnation) {
-        refuse('JOB_HOST_REUSE_MISMATCH', `project.json: listenerIncarnation expected=${JSON.stringify(binding.listenerIncarnation)} found=${JSON.stringify(descriptor.listenerIncarnation ?? null)}; restore the bound host configuration, then run rig-create job close`);
-      }
-    }
-    return { kind: 'absent-store' };
-  }
-  if (
-    (attachError.reason === 'probe' && (attachError.phase === 'record' || attachError.phase === 'probe'))
-    || (attachError.reason === 'missing' && attachError.phase === 'record')
-  ) {
-    const descriptorPath = join(binding.identity.stateDir, 'job-ui', `${binding.jobId}.json`);
-    const savedDescriptor = existsSync(descriptorPath) ? readFileSync(descriptorPath) : null;
-    const restoreDescriptor = (): void => {
-      if (savedDescriptor === null) {
-        rmSync(descriptorPath, { force: true });
-        return;
-      }
-      const temporary = `${descriptorPath}.${randomUUID()}.restore.tmp`;
-      try {
-        writeFileSync(temporary, savedDescriptor, { flag: 'wx', mode: 0o600 });
-        renameSync(temporary, descriptorPath);
-      } finally {
-        rmSync(temporary, { force: true });
-      }
-    };
-    let host: JobOwnerHost;
-    try {
-      host = await startHost(stoppedCloseHostOptions(binding));
-    } catch {
-      restoreDescriptor();
-      refuseCloseAttach(root, binding, attachError);
-    }
-    const finish = (): void => {
-      host.stop();
-      restoreDescriptor();
-    };
-    if (host.reused || host.session.jobId !== binding.jobId) {
-      finish();
-      refuse('JOB_HOST_REUSE_MISMATCH', `project.json: host incarnation expected=${binding.jobId}@${binding.origin} found=${host.session.jobId}@${host.origin} reused=${host.reused}; restore the original live host before rig-create job close`);
-    }
-    return { kind: 'stopped-store', host, finish };
-  }
-  refuseCloseAttach(root, binding, attachError);
+  return retireStoppedCloseHost({
+    stateDir: binding.identity.stateDir,
+    canonicalStateDir: () => join(jobHostStateRoot(root), 'host'),
+    expected: binding,
+    failure: stopped,
+    start: () => startHost(stoppedCloseHostOptions(binding)),
+    checkUnchanged,
+    refuseAttach,
+    refuseIncarnation: host => refuseCloseIncarnation(host, binding),
+  });
 }

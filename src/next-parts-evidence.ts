@@ -1,11 +1,12 @@
 import { LAST_NUMBERED_CREATE_RELEASE } from './numbered-retirement.ts';
-import { existsSync, lstatSync } from './check-reads.ts';
+import { existsSync } from './check-reads.ts';
 import { join, posix, resolve } from 'node:path';
 import { asArray, collectSignoffs, isObject, type Finding } from './check.ts';
 import { DIFF_MAP_AGENT_SINCE, diffStackCandidates, resolveDiffMapPartsFile, validateDiffMapRecord } from './diff-map.ts';
 import { partsStructureSnapshot, shellWord } from './job-acts.ts';
-import { CURRENT_PARTS_CHECK_ROOT, isPartsCheckMove, newPartsCheckDestination, PARTS_CHECK_FILE, partsCheckFindings, partsCheckRecord, recordedPartsCheck } from './parts-check.ts';
+import { CURRENT_PARTS_CHECK_ROOT, isPartsCheckMove, newPartsCheckDestination, PARTS_CHECK_FILE, partsCheckFindings, partsCheckRecord, readPartsCheckBytes, recordedPartsCheck } from './parts-check.ts';
 import { isPartsReviewReceipt, latestPartsVerdictStatus, recordedPartsVerdict } from './parts-verdict-record.ts';
+import { decodeRecordObject } from './record-json.ts';
 import { Refusal } from './refusal.ts';
 import { collectReopens, liveSignoff } from './reopen.ts';
 import { selectSignoffTarget } from './signoff-target.ts';
@@ -14,6 +15,9 @@ import type { Json, JsonObject } from './templates.ts';
 import type { NextMove } from './next.ts';
 import { candidateAdvance } from './next-advance.ts';
 import { resolveDiffComponentsMove, resolveDiffClassesCommand } from './next-draft-diff.ts';
+import { evidencePathState, partsCheckPaths, partsEvidencePaths, retouchPathExists, usableEvidenceDirectory } from './next-parts-evidence-paths.ts';
+
+export { retouchPathExists } from './next-parts-evidence-paths.ts';
 
 function hasApprovedPartsVerdictReceipt(dir: string, project: JsonObject, draftId: string | undefined): boolean {
   if (draftId === undefined) return false;
@@ -52,56 +56,46 @@ export function hasValidDiffMap(dir: string, project: JsonObject, partsFile = re
   return false;
 }
 
-function partsEvidencePaths(draftId: string, retouch: boolean): { directory: string; check: string; diff: string; triage: string } {
-  const directory = retouch ? `evidence/parts-${encodeURIComponent(draftId)}` : 'evidence';
-  return { directory, check: `${directory}/parts-check.json`, diff: `${directory}/diff-components.json`, triage: `${directory}/diff-triage.json` };
+function isPartsCheckJson(bytes: Buffer): boolean {
+  try { decodeRecordObject(bytes); return true; }
+  catch { return false; }
+}
+
+function readablePartsCheck(dir: string, report: Json | undefined): Buffer | undefined {
+  if (typeof report !== 'string') return;
+  const bytes = readPartsCheckBytes(dir, report, report);
+  return Buffer.isBuffer(bytes) && isPartsCheckJson(bytes) ? bytes : undefined;
 }
 
 function hasCurrentPartsCheck(dir: string, report: string, partsRoot: string): boolean {
   try {
-    const read = partsCheckRecord(dir, report, partsRoot, report);
-    return !('refusal' in read) && partsCheckFindings(dir, read.record, report, true).length === 0;
+    const bytes = readablePartsCheck(dir, report);
+    if (!bytes) return false;
+    const read = partsCheckRecord(dir, report, partsRoot, report, () => bytes);
+    return !('refusal' in read) && partsCheckFindings(dir, read.record, report, true, () => bytes).length === 0;
   } catch { return false; }
 }
 
 export function currentPartsAdvanceMove(dir: string, project: JsonObject, now: number): NextMove | undefined {
   const root = CURRENT_PARTS_CHECK_ROOT;
   const field = 'advances[].parts_check';
-  // ENOTDIR and access errors affect every suffix, so searching cannot succeed.
-  try {
-    if (!lstatSync(join(dir, 'evidence')).isDirectory()) return blocked();
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return blocked();
-  }
-  function blocked(): NextMove {
-    return { role: 'agent', field, awaits: field, command: null,
-      act: 'PARTS_CHECK_UNREAD: Restore evidence as a readable project directory before retaining a Parts check.' };
-  }
   const retained = new Set(asArray(project.advances).filter(isObject).flatMap(entry =>
     isObject(entry.parts_check) && typeof entry.parts_check.path === 'string' ? [entry.parts_check.path] : []));
   // A replaced parts tree needs a new report path. Keep earlier bound bytes intact.
-  const reportPaths = [`evidence/${PARTS_CHECK_FILE}`];
-  for (let suffix = 1; ; suffix++) {
-    const candidate = reportPaths.at(-1)!;
-    if (!retained.has(candidate)) {
-      try { lstatSync(join(dir, candidate)); }
-      catch (error) {
-        const code = (error as NodeJS.ErrnoException).code;
-        if (code === 'ENOENT') break;
-        if (code !== 'ENOTDIR' || suffix === 1) return blocked();
-      }
-    }
-    reportPaths.push(`evidence/parts-check-${suffix}/${PARTS_CHECK_FILE}`);
+  const paths = partsCheckPaths(dir, PARTS_CHECK_FILE, retained, newPartsCheckDestination);
+  if (!paths) {
+    return { role: 'agent', field, awaits: field, command: null,
+      act: 'PARTS_CHECK_UNREAD: Restore evidence as a readable project directory before retaining a Parts check.' };
   }
-  for (const report of new Set([...retained, ...reportPaths])) {
+  for (const report of new Set([...retained, ...paths.existing])) {
     if (!hasCurrentPartsCheck(dir, report, root)) continue;
     const command = candidateAdvance(dir, project, 'rigging', now, { report, root });
     return command ? { role: 'agent', field: 'stage', awaits: 'project.stage', command,
       act: 'Advance to rigging with the retained check of the recorded parts.' } : undefined;
   }
-  const report = reportPaths.at(-1)!;
+  const report = paths.fresh;
   const bytes = recordedPartsCheck(dir, project);
-  if (Buffer.isBuffer(bytes) && newPartsCheckDestination(dir, report)) {
+  if (Buffer.isBuffer(bytes) && isPartsCheckJson(bytes)) {
     const command = candidateAdvance(dir, project, 'rigging', now, { report, root, bytes });
     if (command) return { role: 'agent', field: 'stage', awaits: 'project.stage', command,
       act: 'Advance to rigging and retain the check already bound to the recorded parts.' };
@@ -137,12 +131,6 @@ export function currentPartsSnapshotMove(dir: string, project: JsonObject, now: 
   }
 }
 
-/** An occupied path is never a fresh producer destination, including dangling links. */
-export function retouchPathExists(dir: string, path: string): boolean {
-  try { lstatSync(resolve(dir, path)); return true; }
-  catch (error) { return (error as NodeJS.ErrnoException).code !== 'ENOENT'; }
-}
-
 export function numberedAuthoringUnavailable(field: string, detail: string): NextMove {
   return {
     role: 'agent', field, awaits: field, command: null,
@@ -171,12 +159,17 @@ export function partsDraftEvidenceMoves(
   const drafts = asArray(project.drafts).filter(isObject);
   const latestDraft = drafts[drafts.length - 1];
   const draftId = typeof latestDraft?.id === 'string' ? latestDraft.id : undefined;
+  if (draftId !== undefined && /[\0\uD800-\uDFFF]/u.test(draftId)) {
+    return { draftId, hasApprovedPartsVerdict: false, retouching: false, moves: [{
+      role: 'agent', field: 'drafts', awaits: 'drafts', command: null,
+      act: 'DRAFT_RIG_MALFORMED: Restore the original draft identity before preparing evidence.',
+    }] };
+  }
   const partsRoot =
     isObject(latestDraft?.parts) && typeof latestDraft.parts.path === 'string'
       ? latestDraft.parts.path
       : undefined;
   const hasApprovedPartsVerdict = hasApprovedPartsVerdictReceipt(dir, project, draftId);
-  const structure = draftId === undefined ? undefined : partsStructureSnapshot(dir, project, draftId);
   if (effectiveStage === 'parts-review' && draftId !== undefined && latestPartsVerdictStatus(project, draftId) === 'changes-requested') {
     const field = `drafts[${draftId}]`;
     return {
@@ -193,6 +186,13 @@ export function partsDraftEvidenceMoves(
   const retouch = effectiveStage === 'parts-review' && isObject(arrival?.parts_check)
     && arrival.parts_check.parts !== partsRoot;
   const evidence = partsEvidencePaths(draftId ?? '', retouch);
+  if (draftId !== undefined && !usableEvidenceDirectory(dir, evidence.directory)) {
+    return { draftId, hasApprovedPartsVerdict, retouching: false, moves: [{
+      role: 'agent', field: 'drafts', awaits: evidence.directory, command: null,
+      act: `PARTS_CHECK_UNREAD: Restore ${evidence.directory} as a project directory before preparing draft evidence.`,
+    }] };
+  }
+  const structure = draftId === undefined ? undefined : partsStructureSnapshot(dir, project, draftId);
   const previousPartsActAt = Math.max(
     -Infinity,
     ...asArray(project.review_acts)
@@ -218,8 +218,10 @@ export function partsDraftEvidenceMoves(
     ));
   const currentDiff = diffForCurrentDraft
     && hasValidDiffMap(dir, project, partsRoot === undefined ? undefined : resolve(dir, partsRoot, 'parts.json'));
-  const arrivalCheckValid = isObject(arrival?.parts_check)
-    && partsCheckFindings(dir, arrival.parts_check, 'advances.parts_check', true).length === 0;
+  const arrivalCheck = isObject(arrival?.parts_check) ? arrival.parts_check : undefined;
+  const arrivalBytes = arrivalCheck === undefined ? undefined : readablePartsCheck(dir, arrivalCheck.path);
+  const arrivalCheckValid = arrivalBytes !== undefined
+    && partsCheckFindings(dir, arrivalCheck, 'advances.parts_check', true, () => arrivalBytes).length === 0;
   const currentCheck = partsRoot !== undefined && (
     hasCurrentPartsCheck(dir, evidence.check, partsRoot)
     || (effectiveStage === 'parts-review' && Boolean(structure?.valid) && currentDiff && arrivalCheckValid)
@@ -253,7 +255,8 @@ export function partsDraftEvidenceMoves(
         : undefined;
   const reusedDraftNeedsStack = isObject(latestDraft?.reuse) && partsRoot !== undefined &&
     !diffStackCandidates(resolve(dir, partsRoot, 'parts.json')).some(file => existsSync(file));
-  if (!currentDiff && retouchPathExists(dir, evidence.diff) && !existsSync(join(dir, evidence.diff))) {
+  if (!currentDiff && (evidencePathState(dir, evidence.diff) === 'directory'
+    || retouchPathExists(dir, evidence.diff) && !existsSync(join(dir, evidence.diff)))) {
     moves.push({ role: 'agent', field: 'diff_map', awaits: evidence.diff, command: null,
       act: `DIFF_MAP_REPORT: Preserve the occupied path at ${evidence.diff} and restore a readable report or clear the destination before rerunning next.` });
   } else if (reusedDraftNeedsStack && !currentDiff) {

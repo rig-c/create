@@ -3,13 +3,16 @@ import {
   sha256, hex64, literal, builtFromNameAllowed, outputSetHash, treeFiles, upstreamKind, adoptedVersion,
   legacyMotionRoot, motionSetHash, regularProjectFile, readBoundFileBytes,
 } from './current-inventory.ts';
-import { join, posix } from 'node:path';
+import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { lstatSync, readFileSync, realpathSync } from './check-reads.ts';
 import { asArray, isObject, type Finding } from './check-context.ts';
 import { adoptedOutputBindings, legacyMotionRegistration } from './record-adopt.ts';
-import { runArgvProblem } from './run-record.ts';
+import { runArgvProblem } from './run-record-spec.ts';
 import { type Json, type JsonObject } from './templates.ts';
+import { motionFramesMatch } from './current-bindings-motion-report.ts';
+
+export { isMotionFramesReport } from './current-bindings-motion-report.ts';
 
 export const PARTS_REPLACEMENT_SPEC = 'rig-parts-replacement/1';
 export const PARTS_WRAPPER_PNGS_UNBOUND = 'PARTS_WRAPPER_PNGS_UNBOUND';
@@ -57,28 +60,24 @@ function deriveMotionProvenance(project: JsonObject, version: number, files: rea
     model_sha256: legacy.model.sha256, frames_sha256: legacy.frames.sha256, files_sha256: motionSetHash(files, legacyMotionRoot(version)) };
 }
 
-function bindingProblem(value: Json | undefined): string | undefined {
-  if (!isObject(value) || !literal(value.path) || !hex64(value.sha256)) return 'expected { path, sha256 } with a literal project-relative path and a 64-hex sha256';
+// A lone surrogate would be replaced when Node passes a path to the filesystem.
+function literalBindingPath(value: Json | undefined): value is string {
+  return literal(value) && !/[\uD800-\uDFFF]/u.test(value);
 }
 
-/** Shape findings for one `current.<kind>` entry; these are the same rules the writer validates with (invariant 6). */
-export function currentShapeFindings(kind: CurrentKind, node: Json | undefined, project?: JsonObject): Finding[] {
-  const path = `current.${kind}`;
-  if (!isObject(node)) return [malformed(path, 'expected an object')];
-  const findings: Finding[] = [];
-  if (typeof node.at !== 'string' || !Number.isFinite(Date.parse(node.at)) || new Date(node.at).toISOString() !== node.at) findings.push(malformed(`${path}.at`, 'expected a UTC ISO-8601 instant'));
-  if (typeof node.built_by !== 'string' || !node.built_by.trim()) findings.push(malformed(`${path}.built_by`, 'expected a nonempty string'));
-  if (!isObject(node.built_with) || Object.values(node.built_with).some(v => typeof v !== 'string' || !v)) findings.push(malformed(`${path}.built_with`, 'expected { package: version }'));
+function bindingProblem(value: Json | undefined): string | undefined {
+  if (!isObject(value) || !literalBindingPath(value.path) || !hex64(value.sha256)) return 'expected { path, sha256 } with a literal project-relative path and a 64-hex sha256';
+}
+
+function checkOutputFiles(kind: CurrentKind, node: JsonObject, project: JsonObject | undefined,
+  version: number | undefined, path: string, findings: Finding[]): FileBinding[] {
   const root = outputRoot(kind);
-  const marker = node.adopted;
-  const version = adoptedVersion(node);
-  if (marker !== undefined && version === undefined) findings.push(malformed(`${path}.adopted`, 'expected { version } with a positive legacy version number'));
   const adopted = version === undefined ? undefined : adoptedOutputBindings(project ?? {}, kind, version);
   if (adopted && !adopted.ok) findings.push(malformed(`${path}.adopted`, `versions[v${version}].outputs: ${adopted.why}`));
   const sourceFiles = adopted?.ok ? new Map(adopted.files.map(file => [file.path, file])) : undefined;
   const files = asArray(node.files);
   if (!Array.isArray(node.files) || files.length === 0) findings.push(malformed(`${path}.files`, 'expected a nonempty list'));
-  const pairs: { path: string; sha256: string }[] = [];
+  const pairs: FileBinding[] = [];
   let previous = '';
   for (const [index, file] of files.entries()) {
     const at = `${path}.files[${index}]`;
@@ -100,12 +99,11 @@ export function currentShapeFindings(kind: CurrentKind, node: Json | undefined, 
   }
   if (sourceFiles?.size) findings.push(malformed(`${path}.files`, `missing ${kind} bindings from versions[v${version}].outputs: ${[...sourceFiles.keys()].join(', ')}`));
   if (node.files_sha256 !== outputSetHash(pairs)) findings.push(malformed(`${path}.files_sha256`, 'differs from the output-set hash of files[] (every file that is not a run record)'));
-  if (kind === 'motion' && Object.hasOwn(node, 'provenance')) {
-    const expected = version !== undefined && project !== undefined ? deriveMotionProvenance(project, version, pairs) : undefined;
-    if (expected === undefined || !isDeepStrictEqual(node.provenance, expected)) {
-      findings.push(invalidMotionProvenance('expected the matching accepted numbered co-registration and its model, frames and file-set hashes'));
-    }
-  }
+  return pairs;
+}
+
+function checkRunAndReport(kind: CurrentKind, node: JsonObject, pairs: readonly FileBinding[],
+  version: number | undefined, path: string, findings: Finding[]): void {
   const rebuild = node.rebuild;
   for (const key of ['run', 'report'] as const) {
     const binding = node[key];
@@ -121,10 +119,14 @@ export function currentShapeFindings(kind: CurrentKind, node: Json | undefined, 
     const b = binding as JsonObject;
     if (!pairs.some(pair => pair.path === b.path && pair.sha256 === b.sha256)) findings.push(malformed(`${path}.${key}`, 'names no entry of files[] with the same sha256'));
   }
+}
+
+function checkReplacement(kind: CurrentKind, node: JsonObject, version: number | undefined,
+  path: string, findings: Finding[]): void {
   if (node.replacement !== undefined) {
     const replacement = node.replacement;
     if (kind !== 'parts' || version !== undefined || !isObject(replacement) || replacement.spec !== PARTS_REPLACEMENT_SPEC
-      || !literal(replacement.source) || !hex64(replacement.source_sha256) || !hex64(replacement.result_sha256)
+      || !literalBindingPath(replacement.source) || !hex64(replacement.source_sha256) || !hex64(replacement.result_sha256)
       || !isObject(replacement.previous) || !isObject(replacement.superseded)
       || Object.entries(replacement.superseded).some(([key, digest]) => !['rig', 'motion', 'direction'].includes(key) || !hex64(digest))
       || (replacement.assembly_config !== undefined && bindingProblem(replacement.assembly_config))
@@ -134,6 +136,10 @@ export function currentShapeFindings(kind: CurrentKind, node: Json | undefined, 
       findings.push(malformed(`${path}.replacement.change`, 'expected "depth" or an absent change field'));
     }
   }
+}
+
+function checkBuiltFrom(kind: CurrentKind, node: JsonObject, pairs: readonly FileBinding[],
+  version: number | undefined, path: string, findings: Finding[]): void {
   const builtFrom = asArray(node.built_from);
   if (!Array.isArray(node.built_from)) findings.push(malformed(`${path}.built_from`, 'expected a list'));
   for (const [index, entry] of builtFrom.entries()) {
@@ -144,6 +150,10 @@ export function currentShapeFindings(kind: CurrentKind, node: Json | undefined, 
     else if (upstreamKind(String((entry as JsonObject).path)) === kind
       || (version !== undefined && pairs.some(pair => pair.path === (entry as JsonObject).path))) findings.push(malformed(at, 'names a file of this output itself'));
   }
+}
+
+function checkRebuild(kind: CurrentKind, rebuild: Json | undefined, pairs: readonly FileBinding[],
+  path: string, findings: Finding[]): void {
   if (kind === 'rig' || (kind === 'motion' && rebuild !== undefined) || (isObject(rebuild) && rebuild.recorded === false)) {
     if (!isObject(rebuild) || typeof rebuild.recorded !== 'boolean') {
       findings.push(malformed(`${path}.rebuild`, 'expected { recorded: false, note } or { recorded: true, runs }'));
@@ -182,6 +192,29 @@ export function currentShapeFindings(kind: CurrentKind, node: Json | undefined, 
       if (kind === 'rig' && rigRuns !== 1) findings.push(malformed(`${path}.rebuild.runs`, 'expected exactly one Parts run record (rig-run/2 check or build, or rig-run/3 build)'));
     }
   }
+}
+
+/** Shape findings for one `current.<kind>` entry; these are the same rules the writer validates with (invariant 6). */
+export function currentShapeFindings(kind: CurrentKind, node: Json | undefined, project?: JsonObject): Finding[] {
+  const path = `current.${kind}`;
+  if (!isObject(node)) return [malformed(path, 'expected an object')];
+  const findings: Finding[] = [];
+  if (typeof node.at !== 'string' || !Number.isFinite(Date.parse(node.at)) || new Date(node.at).toISOString() !== node.at) findings.push(malformed(`${path}.at`, 'expected a UTC ISO-8601 instant'));
+  if (typeof node.built_by !== 'string' || !node.built_by.trim()) findings.push(malformed(`${path}.built_by`, 'expected a nonempty string'));
+  if (!isObject(node.built_with) || Object.values(node.built_with).some(v => typeof v !== 'string' || !v)) findings.push(malformed(`${path}.built_with`, 'expected { package: version }'));
+  const version = adoptedVersion(node);
+  if (node.adopted !== undefined && version === undefined) findings.push(malformed(`${path}.adopted`, 'expected { version } with a positive legacy version number'));
+  const pairs = checkOutputFiles(kind, node, project, version, path, findings);
+  if (kind === 'motion' && Object.hasOwn(node, 'provenance')) {
+    const expected = version !== undefined && project !== undefined ? deriveMotionProvenance(project, version, pairs) : undefined;
+    if (expected === undefined || !isDeepStrictEqual(node.provenance, expected)) {
+      findings.push(invalidMotionProvenance('expected the matching accepted numbered co-registration and its model, frames and file-set hashes'));
+    }
+  }
+  checkRunAndReport(kind, node, pairs, version, path, findings);
+  checkReplacement(kind, node, version, path, findings);
+  checkBuiltFrom(kind, node, pairs, version, path, findings);
+  checkRebuild(kind, node.rebuild, pairs, path, findings);
   return findings;
 }
 
@@ -226,7 +259,7 @@ export function adoptedRigInventoryProblem(dir: string, project: JsonObject, rig
 /** The rig's literal file binding, using a path relative to the rig output root. */
 export function currentRigFileBinding(project: JsonObject, relative: string): FileBinding | undefined {
   const rig = isObject(project.current) ? project.current.rig : undefined;
-  if (!isObject(rig) || !literal(relative)) return undefined;
+  if (!isObject(rig) || !literalBindingPath(relative)) return undefined;
   const version = adoptedVersion(rig);
   const root = version === undefined ? outputRoot('rig') : `outputs/v${version}/out`;
   return currentFileBinding(project, 'rig', `${root}/${relative}`);
@@ -262,30 +295,13 @@ export function currentMotionSetBinding(dir: string, project: JsonObject): FileB
   return verifiedMotionInventory(dir, project)?.binding;
 }
 
-export function isMotionFramesReport(report: Json | undefined): boolean {
-  return isObject(report) && report.spec === 'rigc-frames/1' && Array.isArray(report.sets) && report.sets.length > 0;
-}
-
-function motionFrameSetsMatch(report: JsonObject, inventory: NonNullable<ReturnType<typeof verifiedMotionInventory>>): boolean {
-  return isMotionFramesReport(report) && asArray(report.sets).every(set => isObject(set)
-    && typeof set.animation === 'string' && set.animation.length > 0 && typeof set.fps === 'number' && Number.isFinite(set.fps) && set.fps > 0
-    && literal(set.dir) && typeof set.written === 'number' && Number.isSafeInteger(set.written) && set.written > 0
-    && inventory.files.filter(file => posix.dirname(file.path) === `${inventory.binding.path}/${String(set.dir)}`
-      && /^f\d+\.png$/.test(posix.basename(file.path))).length === set.written);
-}
-
 /** The recorded frame report must belong to the complete, verified render inventory. */
 export function hasRecordedMotionRender(dir: string, project: JsonObject): boolean {
   const inventory = verifiedMotionInventory(dir, project);
   if (!inventory) return false;
   const frames = inventory.files.find(file => file.path === `${inventory.binding.path}/frames.json`);
   const bytes = frames && readBoundFileBytes(dir, frames.path, frames.sha256);
-  if (!bytes) return false;
-  try {
-    const report = JSON.parse(bytes.toString('utf8')) as Json;
-    return isObject(report) && motionFrameSetsMatch(report, inventory);
-  }
-  catch { return false; }
+  return bytes !== undefined && motionFramesMatch(bytes, inventory, literalBindingPath);
 }
 
 /** The co-registration plus its frozen model and rigc frames sidecar, independently checked on disk. */
@@ -302,9 +318,7 @@ export function verifiedLegacyMotionProvenance(dir: string, project: JsonObject)
     if (sha256(readFileSync(model)) !== legacy.model.sha256) return undefined;
     const bytes = readFileSync(frames);
     if (sha256(bytes) !== legacy.frames.sha256) return undefined;
-    const sidecar = JSON.parse(bytes.toString('utf8')) as Json;
-    if (!isObject(sidecar) || !asArray(sidecar.sets).some(set => isObject(set) && set.animation === 'idle')
-      || !motionFrameSetsMatch(sidecar, inventory)) return undefined;
+    if (!motionFramesMatch(bytes, inventory, literalBindingPath, true)) return undefined;
     return provenance;
   } catch { return undefined; }
 }

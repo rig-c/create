@@ -1,37 +1,48 @@
 import { withdrawnDirectionVerdicts } from './feedback.ts';
-import { existsSync, readFileSync } from './check-reads.ts';
-import { dirname, join, relative, resolve, sep } from 'node:path';
-import { isDeepStrictEqual } from 'node:util';
+import { existsSync } from './check-reads.ts';
+import { join } from 'node:path';
 import { type JobPublishedContext, type PublishResultV3, type RecordPicksSubject, type RecordPlanSubject } from '@rig-c/review/job-host';
 import { stepHash } from './step-hash.ts';
 import { checkpointEvidenceContext, type CheckpointEvidence } from './checkpoint-evidence.ts';
-import { locateParts, PARTS_PACKAGE } from './parts-sections.ts';
 import { asArray, checkProject, collectItems, isObject, loadCollection, type Finding, type Item } from './check.ts';
-import { COLLECTION_BINDING_SPEC, isLiveMemberRoot, isValidCollectionBindingPath, projectUsesCollection, verifyCollectionBinding, withCandidateProject } from './collection-binding-reader.ts';
+import { withCandidateProject } from './collection-binding-reader.ts';
 import { choiceAdoption, optionContextFiles, optionFile, pendingInterviewOptionsPath, validateContext } from './choices.ts';
 import { canonicalProjectStage, hasStageOrder, interviewStageOfGuide, isOpenInterviewStage, isUnansweredCodeReadValue, PAUSED_STAGE, silentInterviewItems, stageIndex, stepCoveredByApproval } from './stages.ts';
-import { guideSignoffMatcher, staleSignoffAnswer } from './signoff-answers.ts';
 import { collectReopens, liveSignoff } from './reopen.ts';
 import { humanReviewVerdicts } from './review.ts';
 import { hasCurrentParts, latestPartsApproval } from './structure.ts';
-import { shellWord } from './job-acts.ts';
+import { shellWord } from './shell-word.ts';
 import { jobHash, pendingPublications, isRecordResult } from './job-outbox.ts';
-import { PLAN_BOUND_SIGNOFF_STAGES } from './review-act.ts';
 import { Refusal, refuse } from './refusal.ts';
-import { lockedPackage } from './toolchain-lock.ts';
-import type { Json, JsonObject } from './templates.ts';
-import { reviewPackageIdentity } from './job-publication-identity.ts';
+import type { JsonObject } from './templates.ts';
 import { publicationFile } from './job-publication-files.ts';
+import { publicationObject } from './job-publication-json.ts';
+import { recordClosure, recordCollectionBinding } from './job-publication-record-closure.ts';
+import { isDeepStrictEqual } from 'node:util';
+import { PLAN_BOUND_SIGNOFF_STAGES } from './review-act.ts';
+import { guideSignoffMatcher, staleSignoffAnswer } from './signoff-answers.ts';
+import { reviewPackageIdentity } from './job-publication-identity.ts';
+import { recordPartsIdentity, type RecordPartsIdentity } from './job-publication-record-parts.ts';
 
-/** The parts the check loads: its name and version, and its integrity from the governing lockfiles. */
-export interface RecordPartsIdentity { readonly name: string; readonly version: string; readonly integrity: string }
+export { loadedPartsIdentity, type RecordPartsIdentity } from './job-publication-record-parts.ts';
 
 type OptionSetRef = Pick<RecordPicksSubject, 'questionId' | 'setId'>;
 type RecordOptionResult = Extract<PublishResultV3, { kind: 'option-set' }>;
 export type RecordPublicationResult = RecordOptionResult | Extract<PublishResultV3, { kind: 'plan' }>;
 
 export function recordOptionSets(result: RecordOptionResult): readonly OptionSetRef[] {
-  return result.sets ?? [{ questionId: result.questionId, setId: result.setId }];
+  const sets = result.sets;
+  if (sets === undefined) return [{ questionId: result.questionId, setId: result.setId }];
+  if (!Array.isArray(sets) || sets.length < 2 || sets.length > 64
+    || sets[0]?.questionId !== result.questionId || sets[0]?.setId !== result.setId) {
+    refuse('JOB_RECORD_SUBJECT_INVALID', 'project.json: an option-set publication must name 1 to 64 sets and lead with its primary set; select the current sets with --questions or --question');
+  }
+  for (const [index, set] of sets.entries()) {
+    if (!Object.hasOwn(sets, index) || !set || !Object.hasOwn(set, 'questionId') || !Object.hasOwn(set, 'setId')) {
+      refuse('JOB_RECORD_SUBJECT_INVALID', `project.json: option set ${index} needs a question and set id; select the current sets with --questions`);
+    }
+  }
+  return sets;
 }
 
 /** The live direction bounce reopens post questions without moving the project stage. */
@@ -115,60 +126,6 @@ export type RecordPlanContext = RecordContextBase & {
 };
 export type RecordPublishedContext = RecordOptionContext | RecordPlanContext;
 
-export class RecordClosureIncomplete extends Refusal {
-  constructor(readonly details: readonly { code: string; path: string }[]) {
-    super('JOB_RECORD_CLOSURE_INCOMPLETE', 'project.json: the retained check refuses while its sealed files match, so the retained root lacks or changed a file of the inventory closure; restore the complete inventory closure before finalization');
-  }
-}
-
-/** Read each lockfile present at this root, using the actual path to the selected install. */
-function lockedParts(base: string, installed: string): { file: string; version: unknown; integrity: unknown }[] {
-  const entries: { file: string; version: unknown; integrity: unknown }[] = [];
-  const installPath = relative(base, installed).split(sep).join('/');
-  const bun = join(base, 'bun.lock');
-  if (existsSync(bun)) {
-    let raw: unknown;
-    try { raw = Bun.JSONC.parse(readFileSync(bun, 'utf8')); } catch { raw = undefined; }
-    entries.push({ file: 'bun.lock', ...lockedPackage(raw, 'bun-lock', PARTS_PACKAGE, installPath) });
-  }
-  const npm = join(base, 'package-lock.json');
-  if (existsSync(npm)) {
-    let raw: unknown;
-    try { raw = JSON.parse(readFileSync(npm, 'utf8')); } catch { raw = undefined; }
-    entries.push({ file: 'package-lock.json', ...lockedPackage(raw, 'npm-lock-v3', PARTS_PACKAGE, installPath) });
-  }
-  return entries;
-}
-
-/**
- * The identity of the parts `checkProject(dir)` loads (`locateParts`): the installed version and the
- * integrity every lockfile in the nearest enclosing lockfile root records for that install.
- */
-export function loadedPartsIdentity(dir: string, who: 'project' | 'host'): RecordPartsIdentity {
-  const missing = (why: string): never => refuse('JOB_RECORD_PARTS_LOCK_MISSING', `project.json: the ${who}'s ${PARTS_PACKAGE} ${why}; install it from a lockfile that records its integrity and publish again`);
-  const installed = locateParts(dir);
-  if (installed === null) return missing('is not installed');
-  let version: unknown;
-  try { version = (JSON.parse(readFileSync(join(installed, 'package.json'), 'utf8')) as { version?: unknown }).version; } catch { version = undefined; }
-  if (typeof version !== 'string') return missing(`at ${installed} has no readable version`);
-  let base = dirname(dirname(dirname(resolve(installed))));
-  let entries = lockedParts(base, installed);
-  while (!entries.length && dirname(base) !== base) {
-    base = dirname(base);
-    entries = lockedParts(base, installed);
-  }
-  if (!entries.length) return missing(`${version} has no lockfile governing its install`);
-  const integrities = new Set<string>();
-  for (const entry of entries) {
-    if (entry.version !== version || typeof entry.integrity !== 'string' || !/^sha(?:256|384|512)-\S+$/.test(entry.integrity)) {
-      return missing(`${version} has no matching ${entry.file} entry with an integrity`);
-    }
-    integrities.add(entry.integrity);
-  }
-  if (integrities.size !== 1) return missing(`${version} has different integrities in bun.lock and package-lock.json`);
-  return { name: PARTS_PACKAGE, version, integrity: [...integrities][0]! };
-}
-
 /** The stages whose plan publication names the post picture the owner judges the plan against. */
 const PLAN_PICTURE_STAGES: ReadonlySet<string> = new Set(['post', 'direction-review']);
 /** Review draws only these rasters as a plan picture (its package page-image rule). */
@@ -197,6 +154,12 @@ function postPlanPicture(root: string, project: JsonObject): { path: string; sha
   return { path, sha256: String(row.sha256) };
 }
 
+export class RecordClosureIncomplete extends Refusal {
+  constructor(readonly details: readonly { code: string; path: string }[]) {
+    super('JOB_RECORD_CLOSURE_INCOMPLETE', 'project.json: the retained check refuses while its sealed files match, so the retained root lacks or changed a file of the inventory closure; restore the complete inventory closure before finalization');
+  }
+}
+
 function planResignScope(project: JsonObject, refusals: readonly Finding[]): { stage: string | null; blocking: readonly Finding[] } {
   const signoffs = asArray(project.signoffs);
   const guides = new Set<string>();
@@ -218,114 +181,95 @@ function planResignScope(project: JsonObject, refusals: readonly Finding[]): { s
   return singleStage ? { stage, blocking } : { stage: null, blocking: refusals };
 }
 
+function recordEligibility(
+  root: string, project: JsonObject, now: number, phase: 'inventory' | 'retained',
+  result: RecordPublicationResult, recordHash: string, items: Item[], steps: JsonObject[],
+  seal: (file: JsonObject) => void,
+) {
+  // Seal the decision record and every file its record check reads, rather than
+  // revalidating all producer artifacts from earlier versions and drafts.
+  const pausedPlan = result.kind === 'plan' && project.stage === PAUSED_STAGE;
+  const report = checkProject(root, project, { now, readOnly: true, recordReads: true, recordPublication: true, rawStageReport: true });
+  for (const { path, sha256 } of report.reads ?? []) seal({ path, sha256 });
+  // Picks and read-only paused plans can show unfinished work. Only silent
+  // questions of the current interview may remain open.
+  const openQuestions = (result.kind === 'option-set' || pausedPlan)
+    && isOpenInterviewStage(report.effective_stage)
+    ? new Set(silentInterviewItems(project, items, report.effective_stage).map(item => item.path))
+    : new Set<string>();
+  const coversPlanDate = (finding: Finding, stage: string | null): boolean => finding.code !== 'PLAN_STEP_PREDATES_ANSWER'
+    || (result.kind === 'plan' && steps.some(step => finding.path === `plan.steps[${String(step.id)}]`
+      && stepCoveredByApproval(project, step, stage)));
+  // A question page can collect a choice before the current stage's plan has
+  // all of its code-read values. Earlier stages' missing values still block.
+  const openValues = new Set<string>();
+  const splitOrder = hasStageOrder(project);
+  if (result.kind === 'option-set' && isOpenInterviewStage(report.effective_stage)) {
+    for (const item of items) {
+      if (interviewStageOfGuide(item.id, item.kind === 'post', splitOrder) === report.effective_stage
+        && isUnansweredCodeReadValue(project, item)) openValues.add(item.path);
+    }
+  }
+  const scopedRefusals = report.refusals.filter(finding => coversPlanDate(finding, report.effective_stage)
+    && (finding.code !== 'INTERVIEW_INCOMPLETE' || !openQuestions.has(finding.path))
+    && (finding.code !== 'INTERVIEW_VALUE_UNANSWERED' || !openValues.has(finding.path)));
+  const stalePlan = scopedRefusals.find(finding => finding.code === 'PLAN_STEP_PREDATES_ANSWER');
+  if (stalePlan) refuse(stalePlan.code, stalePlan.message);
+  const canResign = result.kind === 'plan' && !pausedPlan
+    && scopedRefusals.some(finding => staleSignoffAnswer(finding) !== undefined);
+  // Inventory sees the live project. A re-sign may only repair the scoped findings,
+  // even when another refusal depends on producer files outside the retained plan.
+  const baseline = canResign && phase === 'inventory' ? checkProject(root, project, { now, readOnly: true }) : undefined;
+  const refusals = baseline?.refusals.filter(finding => coversPlanDate(finding, report.effective_stage)) ?? scopedRefusals;
+  const { stage: resignStage, blocking } = canResign ? planResignScope(project, refusals) : { stage: null, blocking: refusals };
+  // A re-sign can approve an earlier stage's plan while execution stays at the current stage.
+  if (resignStage !== null) {
+    const stale = (baseline?.refusals ?? report.refusals).find(finding =>
+      finding.code === 'PLAN_STEP_PREDATES_ANSWER' && coversPlanDate(finding, resignStage));
+    if (stale) refuse(stale.code, stale.message);
+  }
+  if (blocking.length && phase === 'retained') {
+    throw new RecordClosureIncomplete(blocking.map(({ code, path }) => ({ code, path })));
+  }
+  // Reconcile publishes the record before queued drafts on the same record and job.
+  // Their transport holes do not invalidate the record. Stale and malformed receipts
+  // still have their own findings, and an unrelated publication still blocks.
+  const pending = phase === 'inventory' ? pendingPublications(root) : [];
+  const ownPending = pending.find(entry => entry.phase === 'pending'
+    && entry.recordHash === recordHash && isRecordResult(entry.result) && isDeepStrictEqual(entry.result, result));
+  const sameBatch = ownPending && pending.every(entry => entry.phase === 'pending'
+    && entry.recordHash === ownPending.recordHash && entry.jobId === ownPending.jobId
+    && entry.origin === ownPending.origin && isDeepStrictEqual(entry.identity, ownPending.identity)
+    && (isDeepStrictEqual(entry.result, result) || entry.result.selector?.kind === 'draft'));
+  const holes = sameBatch ? report.holes?.filter(hole => hole.code !== 'JOB_PUBLISH_PENDING') : report.holes;
+  const finding = blocking[0] ?? holes?.[0];
+  if (finding) throw Error(`${finding.code} at ${finding.path}`);
+  const stage = resignStage ?? report.effective_stage;
+  return { stage, pausedPlan };
+}
+
 /** Reuse check's eligibility and the exact retained evidence of its subject. No writes or locks. */
 export function readRecordPublished(input: RecordPublicationRequest & { result: RecordOptionResult }, now?: number): RecordOptionContext;
 export function readRecordPublished(input: RecordPublicationRequest & { result: { kind: 'plan' } }, now?: number): RecordPlanContext;
 export function readRecordPublished(input: RecordPublicationRequest, now?: number): RecordPublishedContext;
 export function readRecordPublished({ root, record, result, phase, parts: sealedParts }: RecordPublicationRequest, now = Date.now()): RecordPublishedContext {
   try {
-    const bytes = publicationFile(root, record.path);
+    const bytes = publicationFile(root, 'project.json');
     if (record.path !== 'project.json' || jobHash(bytes) !== record.sha256) refuse('JOB_PUBLICATION_INVALID', 'project.json: the committed record binding changed; restore its exact sealed bytes');
-    const project: JsonObject = JSON.parse(bytes.toString('utf8'));
+    const project: JsonObject = publicationObject(bytes, record.path);
     if (phase !== 'inventory' && phase !== 'retained') throw Error('phase must be inventory or retained');
-    const needsCollectionBinding = isLiveMemberRoot(root) || project.collection_binding !== undefined || projectUsesCollection(project);
-    let verifiedCollection: JsonObject | null = null;
-    if (phase === 'inventory' && needsCollectionBinding) {
-      const verified = verifyCollectionBinding(root, project, { requireBindingWhenExternal: true });
-      if (!verified.valid) {
-        refuse(
-          'JOB_RECORD_COLLECTION_EXTERNAL',
-          verified.finding?.message ??
-            "project.json: a member record's inherited answers depend on ../../collection.json, which the project-relative closure cannot seal; bind ../../collection.json with rig-create collection-binding <member dir>",
-        );
-      }
-      verifiedCollection = verified.boundCollection;
-    }
-    // The check's waypoints come from the parts it loads, which no project file seals.
-    let parts = loadedPartsIdentity(root, phase === 'inventory' ? 'project' : 'host');
-    if (phase === 'retained') {
-      if (!isObject(sealedParts as Json | undefined) || typeof sealedParts!.name !== 'string' || typeof sealedParts!.version !== 'string' || typeof sealedParts!.integrity !== 'string') {
-        refuse('JOB_PUBLICATION_INVALID', 'project.json: the retained phase needs the parts identity the inventory phase returned; pass it unchanged');
-      }
-      if (sealedParts!.name !== parts.name || sealedParts!.version !== parts.version || sealedParts!.integrity !== parts.integrity) {
-        refuse('JOB_RECORD_PARTS_MISMATCH', `project.json: the project was checked with ${sealedParts!.name} ${sealedParts!.version} (${sealedParts!.integrity}), but the host loads ${parts.name} ${parts.version} (${parts.integrity}); rebuild the project on the host's ${parts.name} ${parts.version}, or run the check where ${sealedParts!.version} is installed`);
-      }
-      parts = { name: sealedParts!.name, version: sealedParts!.version, integrity: sealedParts!.integrity };
-    }
-    const seals = new Map<string, string>();
-    const seal = (raw: Json): { path: string; sha256: string } => {
-      if (!isObject(raw) || typeof raw.path !== 'string' || typeof raw.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(raw.sha256)) refuse('JOB_PUBLICATION_INVALID', 'project.json: retained file identity is malformed; restore its literal path and sha256');
-      const { path, sha256 } = raw;
-      if (seals.has(path) && seals.get(path) !== sha256) refuse('JOB_PUBLICATION_INVALID', `project.json: ${path} has conflicting hashes; restore one immutable identity`);
-      if (jobHash(publicationFile(root, path)) !== sha256) refuse('JOB_PUBLICATION_INVALID', `project.json: ${path} differs from its retained bytes; restore its sealed bytes`);
-      seals.set(path, sha256);
-      return { path, sha256 };
-    };
-    const list = (raw: Json | undefined): { path: string; sha256: string }[] => {
-      if (!Array.isArray(raw)) refuse('JOB_PUBLICATION_INVALID', 'project.json: retained file list is missing; restore its declared identities');
-      const paths = new Set<string>();
-      return raw.map(value => {
-        const identity = seal(value);
-        if (paths.has(identity.path)) refuse('JOB_PUBLICATION_INVALID', `project.json: ${identity.path} is declared twice in one list; retain a single declaration`);
-        paths.add(identity.path);
-        return identity;
-      });
-    };
-    const sealContext = (context: JsonObject): void => {
-      if (context.kind === 'inputs') list(context.files);
-      if (isObject(context.parts)) list(context.parts.files);
-      for (const binding of optionContextFiles(context)) seal(binding);
-      if (context.kind !== 'rig') return;
-      const rig = asArray(project.versions).filter(isObject).find(version => version.n === context.rig_version);
-      if (!rig || typeof rig.n !== 'number' || !isObject(rig.review_package)) return;
-      const version = rig.n;
-      const buildFiles = asArray(rig.review_package.files).filter(isObject)
-        .filter(row => typeof row.path === 'string' && row.path.startsWith('out/check/build/'));
-      list(buildFiles.map(row => reviewPackageIdentity(version, row)));
-    };
+    const collectionBinding = recordCollectionBinding(root, project, phase);
+    const parts = recordPartsIdentity(root, phase, sealedParts);
+    const closure = recordClosure(root, project, { jobHash, optionContextFiles, reviewPackageIdentity });
+    const { seal, list, sealContext } = closure;
     seal({ path: record.path, sha256: record.sha256 });
-    if (project.collection_binding !== undefined) {
-      if (
-        !isObject(project.collection_binding) ||
-        project.collection_binding.spec !== COLLECTION_BINDING_SPEC ||
-        typeof project.collection_binding.path !== 'string' ||
-        !isValidCollectionBindingPath(project.collection_binding.path) ||
-        typeof project.collection_binding.sha256 !== 'string' ||
-        !/^[a-f0-9]{64}$/.test(project.collection_binding.sha256) ||
-        typeof project.collection_binding.collection_sha256 !== 'string' ||
-        !/^[a-f0-9]{64}$/.test(project.collection_binding.collection_sha256)
-      ) {
-        refuse('JOB_PUBLICATION_INVALID', 'project.json: retained collection_binding identity is malformed; restore its path, sha256, spec, and collection_sha256');
-      }
-      if (phase === 'inventory' || existsSync(join(root, project.collection_binding.path))) {
-        seal({ path: project.collection_binding.path, sha256: project.collection_binding.sha256 });
-        if (phase === 'retained') {
-          const verified = verifyCollectionBinding(root, project, { requireBindingWhenExternal: true });
-          if (!verified.valid) {
-            refuse(
-              isLiveMemberRoot(root) ? 'JOB_RECORD_COLLECTION_EXTERNAL' : 'JOB_PUBLICATION_INVALID',
-              verified.finding?.message ?? 'project.json: retained collection_binding is invalid',
-            );
-          }
-          verifiedCollection = verified.boundCollection;
-        }
-      }
-    } else if (phase === 'retained' && needsCollectionBinding) {
-      refuse(
-        'JOB_RECORD_COLLECTION_EXTERNAL',
-        "project.json: a member record's inherited answers depend on ../../collection.json, which the project-relative closure cannot seal without collection_binding",
-      );
-    }
+    const verifiedCollection = collectionBinding(seal);
     const inputs = list(project.inputs);
     const collection = verifiedCollection ?? loadCollection(root, project);
     const items = collectItems(project, { collection });
     const plan = isObject(project.plan) ? project.plan : null;
     const steps = asArray(plan?.steps).filter(isObject);
     const sets = result.kind === 'option-set' ? recordOptionSets(result) : [];
-    if (result.kind === 'option-set' && result.sets && (sets.length < 2 || sets.length > 64
-      || sets[0]?.questionId !== result.questionId || sets[0]?.setId !== result.setId)) {
-      refuse('JOB_RECORD_SUBJECT_INVALID', 'project.json: an option-set publication must name 1 to 64 sets and lead with its primary set; select the current sets with --questions or --question');
-    }
     const ids = result.kind === 'option-set' ? sets.flatMap(set => [set.questionId, set.setId]) : steps.map(step => step.id);
     if (ids.some(id => typeof id !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(id))) {
       refuse('JOB_RECORD_SUBJECT_INVALID', 'project.json: a requested question, set or displayed step id is outside the record publication id domain; retain a representable producer id without aliases');
@@ -377,65 +321,7 @@ export function readRecordPublished({ root, record, result, phase, parts: sealed
         if (isObject(approval?.structure)) seal(approval.structure);
       }
     } else throw Error('unknown record result');
-    // Seal the decision record and every file its record check reads, rather than
-    // revalidating all producer artifacts from earlier versions and drafts.
-    const pausedPlan = result.kind === 'plan' && project.stage === PAUSED_STAGE;
-    const report = checkProject(root, project, { now, readOnly: true, recordReads: true, recordPublication: true, rawStageReport: true });
-    for (const { path, sha256 } of report.reads ?? []) seal({ path, sha256 });
-    // Picks and read-only paused plans can show unfinished work. Only silent
-    // questions of the current interview may remain open.
-    const openQuestions = (result.kind === 'option-set' || pausedPlan)
-      && isOpenInterviewStage(report.effective_stage)
-      ? new Set(silentInterviewItems(project, items, report.effective_stage).map(item => item.path))
-      : new Set<string>();
-    const coversPlanDate = (finding: Finding, stage: string | null): boolean => finding.code !== 'PLAN_STEP_PREDATES_ANSWER'
-      || (result.kind === 'plan' && steps.some(step => finding.path === `plan.steps[${String(step.id)}]`
-        && stepCoveredByApproval(project, step, stage)));
-    // A question page can collect a choice before the current stage's plan has
-    // all of its code-read values. Earlier stages' missing values still block.
-    const openValues = new Set<string>();
-    const splitOrder = hasStageOrder(project);
-    if (result.kind === 'option-set' && isOpenInterviewStage(report.effective_stage)) {
-      for (const item of items) {
-        if (interviewStageOfGuide(item.id, item.kind === 'post', splitOrder) === report.effective_stage
-          && isUnansweredCodeReadValue(project, item)) openValues.add(item.path);
-      }
-    }
-    const scopedRefusals = report.refusals.filter(finding => coversPlanDate(finding, report.effective_stage)
-      && (finding.code !== 'INTERVIEW_INCOMPLETE' || !openQuestions.has(finding.path))
-      && (finding.code !== 'INTERVIEW_VALUE_UNANSWERED' || !openValues.has(finding.path)));
-    const stalePlan = scopedRefusals.find(finding => finding.code === 'PLAN_STEP_PREDATES_ANSWER');
-    if (stalePlan) refuse(stalePlan.code, stalePlan.message);
-    const canResign = result.kind === 'plan' && !pausedPlan
-      && scopedRefusals.some(finding => staleSignoffAnswer(finding) !== undefined);
-    // Inventory sees the live project. A re-sign may only repair the scoped findings,
-    // even when another refusal depends on producer files outside the retained plan.
-    const baseline = canResign && phase === 'inventory' ? checkProject(root, project, { now, readOnly: true }) : undefined;
-    const refusals = baseline?.refusals.filter(finding => coversPlanDate(finding, report.effective_stage)) ?? scopedRefusals;
-    const { stage: resignStage, blocking } = canResign ? planResignScope(project, refusals) : { stage: null, blocking: refusals };
-    // A re-sign can approve an earlier stage's plan while execution stays at the current stage.
-    if (resignStage !== null) {
-      const stale = (baseline?.refusals ?? report.refusals).find(finding =>
-        finding.code === 'PLAN_STEP_PREDATES_ANSWER' && coversPlanDate(finding, resignStage));
-      if (stale) refuse(stale.code, stale.message);
-    }
-    if (blocking.length && phase === 'retained') {
-      throw new RecordClosureIncomplete(blocking.map(({ code, path }) => ({ code, path })));
-    }
-    // Reconcile publishes the record before queued drafts on the same record and job.
-    // Their transport holes do not invalidate the record. Stale and malformed receipts
-    // still have their own findings, and an unrelated publication still blocks.
-    const pending = phase === 'inventory' ? pendingPublications(root) : [];
-    const ownPending = pending.find(entry => entry.phase === 'pending'
-      && entry.recordHash === record.sha256 && isRecordResult(entry.result) && isDeepStrictEqual(entry.result, result));
-    const sameBatch = ownPending && pending.every(entry => entry.phase === 'pending'
-      && entry.recordHash === ownPending.recordHash && entry.jobId === ownPending.jobId
-      && entry.origin === ownPending.origin && isDeepStrictEqual(entry.identity, ownPending.identity)
-      && (isDeepStrictEqual(entry.result, result) || entry.result.selector?.kind === 'draft'));
-    const holes = sameBatch ? report.holes?.filter(hole => hole.code !== 'JOB_PUBLISH_PENDING') : report.holes;
-    const finding = blocking[0] ?? holes?.[0];
-    if (finding) throw Error(`${finding.code} at ${finding.path}`);
-    const stage = resignStage ?? report.effective_stage;
+    const { stage, pausedPlan } = recordEligibility(root, project, now, phase, result, record.sha256, items, steps, seal);
     let label: string;
     if (result.kind === 'option-set') {
       const optionStage = optionPublicationStage(project, stage, now);
@@ -461,7 +347,7 @@ export function readRecordPublished({ root, record, result, phase, parts: sealed
     if (planPicture) seal(planPicture);
     // Detect record changes during closure reads as well as changes before entry.
     if (!publicationFile(root, record.path).equals(bytes)) throw Error('project.json changed while reading its closure');
-    const files = [...seals].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([path, sha256]) => ({ path, sha256 }));
+    const files = closure.files();
     if (result.kind === 'option-set') {
       return { label, parts, inputs, files, plan: null, subjects: [] };
     }

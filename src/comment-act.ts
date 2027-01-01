@@ -1,19 +1,19 @@
-import { candidateRuntimeCommand } from './candidate-command.ts';
 /** Ingest a Review comment-only act (rig-review/act@10, #982) into project.json `comments[]`. */
+import { candidateRuntimeCommand } from './candidate-command.ts';
 import { randomUUID } from 'node:crypto';
 import { closeSync, fsyncSync, openSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { readFileSync } from './check-reads.ts';
 import { asArray, isObject } from './check.ts';
 import { commentEntry, commentSource, type CommentOnlyAct } from './comment-record.ts';
-import { COMMENT_NO_CHANGE_RELAY, isOpenOutputCommentFinding, prepareCommentClosure } from './comment-closures.ts';
+import { isOpenOutputCommentFinding, prepareCommentClosure } from './comment-closures.ts';
 import { assertNewReviewMeshCorrectionAllowed, stageReviewMeshDeltaCorrections } from './correction-writers.ts';
-import { discardReviewActOutputs, readProject, retainReviewSidecar } from './feedback.ts';
-import { gitSpawnError, spawnGitSync } from './git-spawn.ts';
+import { discardReviewActOutputs, retainReviewSidecar } from './feedback.ts';
 import { jobHash } from './job-outbox.ts';
 import { publicationFile } from './job-publication.ts';
-import { OWNER_CHAT_FLAGS } from './owner-chat.ts';
+import { CHANGED_FILES_USAGE, NO_CHANGE_USAGE, commentUsage, parseCloseCommentArgs, parseCommentArgs } from './comment-act-options.ts';
+import { assertCurrentChestSource, checkedCommentCommit, gitShowProject, type CommentFinding, type CommentHooks } from './comment-act-provenance.ts';
+import { readReviewWriteInput } from './review-write-input.ts';
 import { acquireBoundJobWrite, beginJobProgress } from './job-writer.ts';
 import { shortHistoryId, toolListSubject, toolSubject } from './history-subjects.ts';
 import { assertCleanProjectStep, commitToolWrite } from './project-step-commit.ts';
@@ -29,9 +29,7 @@ import { readVersions } from './review.ts';
 import type { Json, JsonObject } from './templates.ts';
 import { eligibleBoundPaths } from './writer-commit-paths.ts';
 
-const CLOSE_USAGE = 'rig-create comment --close <index> [<dir>] --act-sha256 <sha256> [--replaces <closure-index>]';
-const CHANGED_FILES_USAGE = `${CLOSE_USAGE} --after <path>=<sha256>... [--reason <text> | --reason-file <file>] [--by agent] [--json]`;
-const NO_CHANGE_USAGE = `${CLOSE_USAGE} --no-change (--reason <text> | --reason-file <file>) [${COMMENT_NO_CHANGE_RELAY}] [--json]`;
+export { checkedCommentCommit, type CommentFinding, type CommentHooks } from './comment-act-provenance.ts';
 
 export const COMMENT_HELP = `comment:
   rig-create comment --from-review <actId> [<dir>] [--config <path> | --candidate-job <id>] [--json]
@@ -48,108 +46,13 @@ export const COMMENT_HELP = `comment:
   ${NO_CHANGE_USAGE}
     Records why the output was kept. Relay the owner's reply for any pin, edit or correction in the comment act.`;
 
-export interface CommentHooks {
-  /** Test adapter for the finalized act fetch; decoding and identity checks still apply. */
-  fetch?: (transport: ReviewActTransport) => { bytes: string };
-  /** Reads `<commit>:project.json` from the project's repository; null when git cannot. */
-  gitShow?: (root: string, commit: string) => Buffer | null;
-}
-
-export interface CommentFinding { code: string; path: string; message: string }
-
-function gitShowProject(root: string, commit: string): Buffer | null {
-  // `./` resolves the path against the project folder, so a collection member reads its own record.
-  const child = spawnGitSync(['show', `${commit}:./project.json`], { cwd: root });
-  const spawnErr = gitSpawnError(child);
-  if (spawnErr) {
-    refuse('PROJECT_COMMIT_FAILED', `project.json: cannot read ${commit}:./project.json from Git (${spawnErr}); repair the project Git work tree and retry`);
-  }
-  return child.status === 0 ? child.stdout : null;
-}
-
-/**
- * The commit a comment keeps. Absent commit or absent record hash: null, no WARN.
- * A commit whose project.json does not hash to `source.projectHash`: null, WARN COMMENT_COMMIT_MISMATCH.
- */
-export function checkedCommentCommit(root: string, act: CommentOnlyAct, path: string,
-  gitShow: CommentHooks['gitShow'] = gitShowProject): { commit: string | null; warning?: CommentFinding } {
-  const commit = act.source.commit;
-  const projectHash = act.source.projectHash;
-  if (commit === undefined || typeof projectHash !== 'string') return { commit: null };
-  const bytes = gitShow(root, commit);
-  if (bytes !== null && jobHash(bytes) === projectHash) return { commit };
-  return { commit: null, warning: { code: 'COMMENT_COMMIT_MISMATCH', path,
-    message: `project.json.${path}.record.commit: commit ${commit} ${bytes === null ? 'has no project.json in this repository' : 'holds a project.json that does not hash to the publication\'s projectHash'}; the comment is kept with commit null and stays bound by saw and record.sha256. Commit the record before publishing so later comments carry a commit` } };
-}
-
-function readReasonFile(path: string): string {
-  try {
-    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(readFileSync(path));
-  } catch {
-    refuse('COMMENT_CLOSURE_INVALID', `project.json.comment_closures: --reason-file ${path} must be readable UTF-8`);
-  }
-}
-
 function closeCommentCommand(args: string[], now: number): { stdout: string; exit: number; stderr?: string } {
-  let closeRaw: string | undefined;
-  let actSha256: string | undefined;
-  let replaces: number | undefined;
-  let by: string | undefined;
-  let reason: string | undefined;
-  let reasonFile: string | undefined;
-  let json = false;
-  let noChange = false;
-  const afterSpecs: string[] = [];
-  const ownerOptions: Record<string, string> = {};
-  const positional: string[] = [];
-  const usage = (): never => refuse(
-    'COMMENT_OPTION_INVALID',
-    `project.json.comment_closures: usage: ${CHANGED_FILES_USAGE} or ${NO_CHANGE_USAGE}`,
-    USAGE_EXIT,
-  );
-  for (let i = 0; i < args.length; i++) {
-    const arg = args[i]!;
-    if (arg === '--json') { if (json) usage(); json = true; }
-    else if (arg === '--close') { if (closeRaw !== undefined) usage(); closeRaw = args[++i]; if (!closeRaw || closeRaw.startsWith('--')) usage(); }
-    else if (arg === '--act-sha256') { if (actSha256 !== undefined) usage(); actSha256 = args[++i]; if (!actSha256 || actSha256.startsWith('-')) usage(); }
-    else if (arg === '--replaces') {
-      const value = args[++i];
-      if (replaces !== undefined || !value || !/^\d+$/.test(value) || !Number.isSafeInteger(Number(value))) usage();
-      replaces = Number(value);
-    }
-    else if (arg === '--after') { const val = args[++i]; if (!val || val.startsWith('-')) usage(); afterSpecs.push(val); }
-    else if (arg === '--no-change') { if (noChange) usage(); noChange = true; }
-    else if (arg === '--by') { if (by !== undefined) usage(); by = args[++i]; if (!by || by.startsWith('-')) usage(); }
-    else if (arg === '--answers-comment' || OWNER_CHAT_FLAGS.includes(arg)) {
-      const value = args[++i];
-      if (arg in ownerOptions || value === undefined || value.startsWith('--')) usage();
-      ownerOptions[arg] = value!;
-    }
-    else if (arg === '--reason') { if (reason !== undefined || reasonFile !== undefined) usage(); reason = args[++i]; if (reason === undefined) usage(); }
-    else if (arg === '--reason-file') { if (reason !== undefined || reasonFile !== undefined) usage(); reasonFile = args[++i]; if (!reasonFile || reasonFile.startsWith('-')) usage(); }
-    else if (arg === '--from-review' || arg === '--config' || arg.startsWith('-')) usage();
-    else positional.push(arg);
-  }
-  if (closeRaw === undefined || positional.length > 1) usage();
-  const commentIndex = /^\d+$/.test(closeRaw!) ? Number(closeRaw!) : -1;
-  const resolvedReason = reasonFile !== undefined ? readReasonFile(reasonFile) : reason;
-  const root = resolve(positional[0] ?? process.cwd());
+  const { root, json, input } = parseCloseCommentArgs(args);
   const release = acquireBoundJobWrite(root, undefined, true);
   const temporary = join(root, `.rig-create-comment-close-${randomUUID()}.tmp`);
   try {
-    const { file } = readProject(root);
-    const original = readFileSync(file);
-    const project = JSON.parse(original.toString('utf8')) as JsonObject;
-    const { row, index, replay } = prepareCommentClosure(root, project, now, {
-      comment: commentIndex,
-      actSha256: actSha256 ?? '',
-      by: by ?? 'agent',
-      afterSpecs,
-      noChange,
-      ownerOptions,
-      ...(replaces === undefined ? {} : { replaces }),
-      ...(resolvedReason === undefined ? {} : { reason: resolvedReason }),
-    });
+    const { file, project, bytes: original, assertUnchanged } = readReviewWriteInput(root);
+    const { row, index, replay } = prepareCommentClosure(root, project, now, input);
     if (replay) {
       const result = { closure: `comment_closures[${index}]`, comment: `comments[${row.comment}]`, entry: row, replayed: true };
       return {
@@ -167,12 +70,7 @@ function closeCommentCommand(args: string[], now: number): { stdout: string; exi
     const assets = eligibleBoundPaths(changedPaths);
     assertCleanProjectStep(root, ['project.json']);
     assertCleanProjectStep(root, assets, true);
-    const fd = openSync(temporary, 'wx', 0o600);
-    try { writeFileSync(fd, `${JSON.stringify(next, null, 2)}\n`); fsyncSync(fd); } finally { closeSync(fd); }
-    if (!readFileSync(file).equals(original)) {
-      refuse('REVIEW_ACT_SOURCE_STALE', 'project.json: record changed during comment closure validation; retry against the current record');
-    }
-    renameSync(temporary, file);
+    replaceCommentRecord(temporary, file, next, () => assertUnchanged('comment closure'));
     const closeSubject = row.no_change ? toolSubject('comment close', `comments[${row.comment}] (no change)`)
       : toolListSubject('comment close', `comments[${row.comment}] (`, changedPaths, ')');
     commitToolWrite(root, 'comment close', ['project.json', ...assets], original, closeSubject);
@@ -199,25 +97,9 @@ function renderBustFollowUps(root: string, commands: readonly string[] | undefin
 
 export function commentCommand(args: string[], now: number, hooks: CommentHooks = {}): { stdout: string; exit: number; stderr?: string } {
   if (args.includes('--close') && !args.includes('--from-review')) return closeCommentCommand(args, now);
-  let actId: string | undefined;
-  let config: string | undefined;
-  let candidateJob: string | undefined;
-  let json = false;
-  const positional: string[] = [];
-  const usage = (): never => refuse('COMMENT_OPTION_INVALID', `project.json.comments: usage: rig-create comment --from-review <actId> [<dir>] [--config <path>] [--json]`, USAGE_EXIT);
-  for (let i = 0; i < args.length; i++) {
-    const arg = args[i]!;
-    if (arg === '--json') { if (json) usage(); json = true; }
-    else if (arg === '--from-review') { if (actId !== undefined) usage(); actId = args[++i]; if (!actId || actId.startsWith('-')) usage(); }
-    else if (arg === '--config') { if (config !== undefined) usage(); config = args[++i]; if (!config || config.startsWith('-')) usage(); }
-    else if (arg === '--candidate-job') { if (candidateJob !== undefined) usage(); candidateJob = args[++i]; if (!candidateJob || candidateJob.startsWith('-')) usage(); }
-    else if (arg.startsWith('-')) usage();
-    else positional.push(arg);
-  }
-  if (actId === undefined || positional.length > 1) return usage();
-  const root = resolve(positional[0] ?? process.cwd());
+  const { actId, config, candidateJob, json, root } = parseCommentArgs(args);
   if (candidateJob !== undefined) {
-    if (config !== undefined) return usage();
+    if (config !== undefined) return commentUsage();
     const child = Bun.spawnSync(candidateRuntimeCommand('comment'), {
       stdin: Buffer.from(JSON.stringify({ root, jobId: candidateJob, actId, now, json })), stdout: 'pipe', stderr: 'pipe',
     });
@@ -235,31 +117,22 @@ interface CommentRoute {
   verify: (act: CommentOnlyAct) => void;
 }
 
-function assertCurrentChestSource(root: string, project: JsonObject, original: Buffer, act: CommentOnlyAct,
-  gitShow: NonNullable<CommentHooks['gitShow']>): void {
-  const stale = (): never => refuse('REVIEW_ACT_SOURCE_STALE',
-    'project.json.current.rig: chest carrier belongs to a different current rig record or model; publish the current rig and request a new edit');
-  const source = act.source;
-  if (!('model' in source) || !source.model) return stale();
-  const reviewed = jobHash(original) === source.projectHash ? original
-    : source.commit === undefined ? null : gitShow(root, source.commit);
-  if (reviewed === null || jobHash(reviewed) !== source.projectHash) return stale();
-  const record = JSON.parse(reviewed.toString('utf8')) as JsonObject;
-  const recordedRig = isObject(record.current) ? record.current.rig : undefined;
-  const liveRig = isObject(project.current) ? project.current.rig : undefined;
-  if (!isObject(recordedRig) || !isDeepStrictEqual(recordedRig, liveRig)) return stale();
+function matchesCurrentChestModel(root: string, project: JsonObject, source: { readonly path: string; readonly sha256: string }): boolean {
   const model = currentRigFileBinding(project, 'check/build/skeleton.model.json');
-  if (!model || model.path !== source.model.path || model.sha256 !== source.model.sha256) return stale();
-  let modelHash: string;
-  try { modelHash = jobHash(publicationFile(root, model.path)); }
-  catch { return stale(); }
-  if (modelHash !== model.sha256) return stale();
+  return model !== undefined && model.path === source.path && model.sha256 === source.sha256
+    && jobHash(publicationFile(root, model.path)) === model.sha256;
+}
+
+function replaceCommentRecord(temporary: string, file: string, next: JsonObject, assertUnchanged: () => void): void {
+  const fd = openSync(temporary, 'wx', 0o600);
+  try { writeFileSync(fd, `${JSON.stringify(next, null, 2)}\n`); fsyncSync(fd); } finally { closeSync(fd); }
+  assertUnchanged();
+  renameSync(temporary, file);
 }
 
 /** Record a fetched comment using the same immutable receipt and project writer for every job source. */
 export function ingestReviewComment(root: string, { actId, config, json }: { actId: string; config?: string; json: boolean },
   now: number, hooks: CommentHooks = {}, route?: CommentRoute): { stdout: string; exit: number } {
-  const usage = (): never => refuse('COMMENT_OPTION_INVALID', `project.json.comments: usage: rig-create comment --from-review <actId> [<dir>] [--config <path>] [--json]`, USAGE_EXIT);
   const release = acquireBoundJobWrite(root, undefined, true);
   const progress = route ? undefined : beginJobProgress(root, 'ingest', 'Reading the Review comment');
   const temporary = join(root, `.rig-create-comment-${randomUUID()}.tmp`);
@@ -274,9 +147,7 @@ export function ingestReviewComment(root: string, { actId, config, json }: { act
     if (act.jobId !== transport.jobId || act.actId !== transport.actId || act.actId !== actId) refuse('REVIEW_ACT_INVALID', 'project.json.review_acts: fetched comment act differs from the requested identity; fetch the correct act');
     route?.verify(act);
     if (Date.parse(act.at) > now) refuse('REVIEW_ACT_INVALID', 'project.json.review_acts: act is dated in the future; restore the clock before recording');
-    const { file } = readProject(root);
-    const original = readFileSync(file);
-    const project = JSON.parse(original.toString('utf8')) as JsonObject;
+    const { file, project, bytes: original, assertUnchanged } = readReviewWriteInput(root);
     const invalid = reviewActFindings(project)[0];
     if (invalid) refuse(invalid.code, invalid.message);
     const receipts = asArray(project.review_acts);
@@ -285,7 +156,7 @@ export function ingestReviewComment(root: string, { actId, config, json }: { act
     const mesh = receipt ? undefined : commentMeshAct(act);
     if (mesh) assertNewReviewMeshCorrectionAllowed(mesh, now);
     const hasChest = act.value.carriers?.some(carrier => carrier.kind === 'chest-landmarks');
-    if (!hasChest && config !== undefined) usage();
+    if (!hasChest && config !== undefined) commentUsage();
     if (receipt) {
       if (receipt.kind !== 'comments' || receipt.bytes !== bytes) refuse('REVIEW_ACT_REPLAY_CONFLICT', `project.json.review_acts[${existing}]: act ${act.jobId}/${act.actId} is already recorded with other bytes; restore the original receipt`);
       if (isObject(receipt.bust_config) || config === undefined) {
@@ -293,7 +164,7 @@ export function ingestReviewComment(root: string, { actId, config, json }: { act
         if (isObject(receipt.bust_config)) {
           const chest = commentChestAct(act)!;
           if (chest.source.selector.kind === 'current') {
-            assertCurrentChestSource(root, project, original, act, hooks.gitShow ?? gitShowProject);
+            assertCurrentChestSource(root, project, original, act, hooks.gitShow ?? gitShowProject, matchesCurrentChestModel);
             const binding = prepareCurrentBustConfig(root, project, config, chest.value.chestLandmarks,
               () => fetchBustPublicationSeeds(root, chest));
             if (!isDeepStrictEqual(binding, receipt.bust_config)) {
@@ -301,7 +172,7 @@ export function ingestReviewComment(root: string, { actId, config, json }: { act
             }
             commands = currentBustLandmarkCommands(root, project, binding.path, String(receipt.sha256), true);
           } else {
-            if (config !== undefined && config !== receipt.bust_config.path) usage();
+            if (config !== undefined && config !== receipt.bust_config.path) commentUsage();
             if (!currentUsesBustVersion(project, chest.source.selector.version)) {
               refuse('REVIEW_ACT_SOURCE_STALE', 'project.json.current.rig: chest carrier belongs to a replaced rig; publish the current rig and request a new edit');
             }
@@ -326,7 +197,7 @@ export function ingestReviewComment(root: string, { actId, config, json }: { act
     const chest = commentChestAct(act);
     let evidence, bustConfig, commands;
     if (chest?.source.selector.kind === 'current') {
-      assertCurrentChestSource(root, project, original, act, hooks.gitShow ?? gitShowProject);
+      assertCurrentChestSource(root, project, original, act, hooks.gitShow ?? gitShowProject, matchesCurrentChestModel);
       bustConfig = prepareCurrentBustConfig(root, project, config, chest.value.chestLandmarks,
         () => fetchBustPublicationSeeds(root, chest));
       commands = currentBustLandmarkCommands(root, project, bustConfig.path, sha256);
@@ -372,10 +243,7 @@ export function ingestReviewComment(root: string, { actId, config, json }: { act
     assertCleanProjectStep(root, ['project.json']);
     assertCleanProjectStep(root, assets, true);
     if (evidence) retainReviewSidecar(root, evidence, created, 'version');
-    const fd = openSync(temporary, 'wx', 0o600);
-    try { writeFileSync(fd, `${JSON.stringify(next, null, 2)}\n`); fsyncSync(fd); } finally { closeSync(fd); }
-    if (!readFileSync(file).equals(original)) refuse('REVIEW_ACT_SOURCE_STALE', 'project.json: record changed during comment validation; retry against the current record');
-    renameSync(temporary, file);
+    replaceCommentRecord(temporary, file, next, () => assertUnchanged('comment'));
     recordWritten = true;
     const ingestSubject = receipt
       ? toolSubject('comment ingest', `${path} bust-config ${String(bustConfig!.path)}`)

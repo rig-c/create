@@ -1,24 +1,26 @@
 import { assertCorrectionApproval } from './correction-writers.ts';
 import { derivedStatusReader, derivedStepKind } from './derived-plan.ts';
 import { assertFigureMaskApproval } from './figure-mask.ts';
-import { existsSync, readFileSync } from './check-reads.ts';
-import { join, resolve } from 'node:path';
+import { resolve } from 'node:path';
 import { checkProject, collectItems, isCurrentPathProject, loadCollection, PLANNED_SEETHROUGH_LAYERS_MISSING, type CheckReport, type Finding } from './check.ts';
 import { collectAmendments, historicalStepAmendments } from './amend.ts';
 import { agentCommentClosureLines, isCommentClosureWarning, isOpenOutputCommentFinding } from './comment-closures.ts';
 import { isStandingReviewCommentFinding } from './check-review-comments.ts';
 import { CURRENT_RIG_FILES_CHANGED, currentShapeFindings, DIRECTION_OUTPUT_INTEGRITY, isCurrentInputCoverageWarning, PLANNED_RIG_PHYSICS_UNDECLARED, RIG_PARTS_MEMBERSHIP_CHANGED } from './current.ts';
 import { draftVersionFindings } from './drafts.ts';
-import { assembleOnlyDraftTarget, assertDraftHasRig, readAssembleOnlyDraftTarget } from './draft-layout.ts';
+import { assembleOnlyDraftTarget, assertDraftHasRig } from './draft-layout.ts';
 import { checkPreInterview } from './pre-interview.ts';
 import { Refusal, refuse, USAGE_EXIT } from './refusal.ts';
 import { collectReopens, liveSignoff, reopenIndex, type Reopen } from './reopen.ts';
 import { ADVANCE_ACCEPTED_DIRECTION_UNPUBLISHED } from './stage-progress.ts';
 import { PROJECT_STAGE_ORDER, RIG_REVIEW, stageIndex, stageOfStep } from './stages.ts';
-import type { Json, JsonObject } from './templates.ts';
+import type { JsonObject } from './templates.ts';
 import { generatorProvenanceNotice } from './generator-provenance.ts';
 import { collectPassingBars, isNotApplicableRow, isUnmeasuredRow, liveUnmeasuredSway, measuredVisibleSway, type MeasuredSway, type NotApplicableRow, type PassingBar, type UnmeasuredRow } from './unmeasured.ts';
-import { asArray, isObject, latestAccepted, latestRig, parseVersions, type Acceptance, type ReviewCtx, type RigVersion, type Still, type Versions } from './review-versions.ts';
+import { asArray, isObject, parseVersions, type ReviewCtx, type RigVersion, type Versions } from './review-versions.ts';
+
+import { numberedHandoff, type NumberedHandoff } from './review-handoff-numbered.ts';
+import { readHandoffRecord } from './review-handoff-record.ts';
 
 export { acceptedReviewVerdict, humanReviewVerdicts, latestAccepted, type Acceptance, type PostVersion, type ReviewCtx, type RigVersion, type Still, type Versions } from './review-versions.ts';
 
@@ -89,31 +91,6 @@ export function checkReviews(ctx: ReviewCtx): void {
 }
 
 // ------------------------------------------------------------------ handoff
-
-interface NumberedHandoff {
-  readonly ok: true;
-  readonly project_dir: string;
-  readonly rig_version: number;
-  readonly pre_interview: boolean;
-  readonly accepted: Acceptance;
-  readonly still?: Still;
-  readonly outputs_lost?: readonly { readonly version: number; readonly note: string; readonly source: string }[];
-}
-
-interface CurrentHandoff {
-  readonly ok: true;
-  readonly project_dir: string;
-  readonly record: 'current.rig';
-  readonly at: string;
-  readonly files: readonly { readonly path: string; readonly sha256: string }[];
-  readonly warnings?: readonly Finding[];
-  readonly measured?: readonly (PassingBar | MeasuredSway)[];
-  readonly unmeasured?: readonly UnmeasuredRow[];
-  readonly not_applicable?: readonly NotApplicableRow[];
-}
-
-export type Handoff = (NumberedHandoff & { readonly record?: undefined }) |
-  (CurrentHandoff & { readonly rig_version?: undefined });
 
 class HandoffCheckRefusal extends Refusal {
   constructor(readonly report: CheckReport, first: Finding) {
@@ -221,16 +198,7 @@ function readHandoff(projectDirArg: string, rig: number | null, now: number,
   { includeInputCoverageWarnings = false, includeLiveReviewComments = true, onGeneratorProvenance }: HandoffOptions,
   onCurrentProject?: (project: JsonObject) => void): Handoff {
   const dir = resolve(projectDirArg);
-  const file = join(dir, 'project.json');
-  if (!existsSync(file)) refuse('PROJECT_JSON_MISSING', `${file} does not exist; run in a project folder or name one`);
-  let project: unknown;
-  try {
-    project = JSON.parse(readFileSync(file, 'utf8'));
-  } catch (e) {
-    refuse('PROJECT_JSON_INVALID', `${file}: ${e instanceof Error ? e.message : String(e)}`);
-  }
-  if (!isObject(project as Json)) refuse('PROJECT_JSON_INVALID', `${file}: not a JSON object`);
-  const record = project as JsonObject;
+  const record = readHandoffRecord(dir);
   const generatorNotice = onGeneratorProvenance && generatorProvenanceNotice(record);
   if (generatorNotice) onGeneratorProvenance?.(generatorNotice);
   if (isCurrentPathProject(record, collectItems(record, { collection: loadCollection(dir, record) }))) {
@@ -251,39 +219,8 @@ function readHandoff(projectDirArg: string, rig: number | null, now: number,
 
   collectReopens(record, historyRefusals);
   if (historyRefusals[0] !== undefined) refuse(historyRefusals[0].code, historyRefusals[0].message);
-  const versions = readVersions(record);
-  const accepted = latestAccepted(versions);
-  const latest = latestRig(versions);
-  if (accepted === null || accepted.accepted === null) {
-    const lapsed = lapsedAcceptance(record, versions);
-    refuse('RIG_VERSION_UNACCEPTED', lapsed !== null ? `rig-review is signed on a lapsed acceptance: ${lapsed} before post work runs`
-      : `rig-review is signed, but no rig version has an accepted rig-review verdict naming it`);
-  }
-  if (latest !== null && latest.n !== accepted.n) {
-    refuse(
-      'RIG_VERSION_UNACCEPTED',
-      `${latest.path}: rig v${latest.n} was built after rig v${accepted.n} was accepted and has no rig-review acceptance of its own; review it before post work runs`,
-    );
-  }
-  if (accepted.configLost !== undefined) {
-    refuse('PRE_INTERVIEW_CONFIG_LOST', `${accepted.path}.config_lost: ${accepted.configLost.note}; source: ${accepted.configLost.source}; build and accept a new rig with its retained config before post work`);
-  }
-  if (accepted.outputsLost !== undefined) {
-    refuse('PRE_INTERVIEW_OUTPUTS_LOST', `${accepted.path}.outputs_lost: ${accepted.outputsLost.note}; source: ${accepted.outputsLost.source}; build and accept a new rig with surviving frozen outputs before post work`);
-  }
-  const still = accepted.stills[0];
-
-  if (rig !== null && rig !== accepted.n) {
-    const named = versions.rigs.find((r) => r.n === rig);
-    if (named !== undefined && named.accepted !== null) {
-      refuse('POST_ON_SUPERSEDED_RIG', `versions[v${rig}]: rig v${rig} was accepted, but rig v${accepted.n} was accepted since; post work runs on v${accepted.n}`);
-    }
-    refuse('POST_ON_UNACCEPTED_RIG', `versions[v${rig}]: ${named === undefined ? 'no rig version has that number' : `rig v${rig} has no accepted rig-review verdict`}; post work runs on rig v${accepted.n}`);
-  }
-  assertFigureMaskApproval(dir, record, accepted.n);
-  const losses = asArray(record.versions).flatMap((v) => isObject(v) && v.pre_interview === true && isObject(v.outputs_lost)
-    ? [{ version: v.n as number, note: v.outputs_lost.note as string, source: v.outputs_lost.source as string }] : []);
-  return { ...(losses.length > 0 ? { outputs_lost: losses } : {}), ok: true, project_dir: dir, rig_version: accepted.n, pre_interview: accepted.preInterview, accepted: accepted.accepted, ...(still ? { still } : {}) };
+  return numberedHandoff(dir, record, rig, readVersions(record),
+    versions => lapsedAcceptance(record, versions), version => assertFigureMaskApproval(dir, record, version));
 }
 
 export const HANDOFF_HELP = `handoff:
@@ -311,8 +248,11 @@ export function handoffCommand(args: string[], now: number): { stdout: string; e
   if (positional.length > 1) refuse('HANDOFF_TOO_MANY_ARGUMENTS', `handoff takes one folder, got ${positional.join(' ')}`, USAGE_EXIT);
   const dir = positional[0] ?? process.cwd();
   const rig = requested === undefined ? null : Number(requested.replace(/^v/, ''));
-  if (rig !== null && (!Number.isInteger(rig) || rig < 1)) {
-    assertDraftHasRig(readAssembleOnlyDraftTarget(dir, requested), 'project.json.versions');
+  if (rig !== null && (!Number.isSafeInteger(rig) || rig < 1)) {
+    let record: JsonObject | undefined;
+    try { record = readHandoffRecord(resolve(dir)); }
+    catch (error) { if (!(error instanceof Refusal)) throw error; }
+    if (record) assertDraftHasRig(assembleOnlyDraftTarget(record, requested), 'project.json.versions');
     refuse('HANDOFF_RIG_INVALID', `--rig takes a rig version number, got ${requested}`, USAGE_EXIT);
   }
   let h: Handoff;
@@ -332,6 +272,27 @@ export function handoffCommand(args: string[], now: number): { stdout: string; e
     ].join('\n');
     return { stdout: json ? JSON.stringify({ ok: false, project_dir, refusals, warnings }, null, 2) : '', stderr, exit: error.exitCode };
   }
+  return formatHandoff(h, json, diagnostics, currentProject, agentCommentClosureLines);
+}
+
+interface CurrentHandoff {
+  readonly ok: true;
+  readonly project_dir: string;
+  readonly record: 'current.rig';
+  readonly at: string;
+  readonly files: readonly { readonly path: string; readonly sha256: string }[];
+  readonly warnings?: readonly Finding[];
+  readonly measured?: readonly (PassingBar | MeasuredSway)[];
+  readonly unmeasured?: readonly UnmeasuredRow[];
+  readonly not_applicable?: readonly NotApplicableRow[];
+}
+
+export type Handoff = (NumberedHandoff & { readonly record?: undefined }) |
+  (CurrentHandoff & { readonly rig_version?: undefined });
+
+function formatHandoff(h: Handoff, json: boolean, diagnostics: string[],
+  currentProject: JsonObject | undefined, commentClosureLines: (project: JsonObject) => string[],
+): { stdout: string; exit: number; stderr?: string } {
   const notice = diagnostics.length ? { stderr: diagnostics.join('\n') } : {};
   if (json) return { stdout: JSON.stringify(h, null, 2), exit: 0, ...notice };
   if (h.record) return {
@@ -347,7 +308,7 @@ export function handoffCommand(args: string[], now: number): { stdout: string; e
       }),
       ...(h.not_applicable ? ['  Not applicable:', ...h.not_applicable.map(row =>
         `  ${row.name}: NOT APPLICABLE — ${row.reason} (${row.report}#${row.field})`)] : []),
-      ...(currentProject ? agentCommentClosureLines(currentProject) : [])].join('\n'),
+      ...(currentProject ? commentClosureLines(currentProject) : [])].join('\n'),
     exit: 0,
   };
   const still = h.still;

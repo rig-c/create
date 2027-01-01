@@ -8,12 +8,16 @@
  * the files under the assembled root and compares them with the report's own `inputs` rows; that is a
  * binding, not a measurement. The writer and the check share `partsCheckFindings`.
  */
-import { lstatSync, readdirSync, readFileSync, realpathSync, statSync } from './check-reads.ts';
-import { isAbsolute, join, relative, resolve } from 'node:path';
+import { readFileSync, realpathSync, statSync } from './check-reads.ts';
+import { resolve, sep } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { asArray, isObject, type Ctx, type Finding } from './check.ts';
 import { literalFile, sha256 } from './choices.ts';
 import { IGNORED_DIRS } from './init.ts';
+import { partsCheckStaleness } from './parts-check-inventory.ts';
+import { hasOrderedKeys, isReportText, parsePartsCheckReport } from './parts-check-json.ts';
+import { containedPartsPath, isFreshPartsCheckDestination, literalPartsPath } from './parts-check-paths.ts';
+import { partsCheckRowsShape, partsCheckV2Shape } from './parts-check-shape.ts';
 import { PROJECT_STAGE_ORDER } from './stages.ts';
 import type { Json, JsonObject } from './templates.ts';
 
@@ -32,15 +36,7 @@ export const PARTS_CHECK_SINCE = '2026-11-08T00:00:00Z';
 
 const REPORT_KEYS = ['spec', 'stage', 'inputs', 'parts', 'refusals', 'reported', 'holes', 'exit_code'];
 const REPORT_KEYS_V2 = ['spec', 'stage', 'inputs', 'parts', 'route', 'refusals', 'reported', 'holes', 'not_applicable', 'exit_code'];
-const PLATE_CODES = ['PARTS_PLATE_GHOST', 'PARTS_PLATE_STRUCTURE', 'PARTS_PLATE_SMEAR', 'PARTS_PLATE_STEPS'];
-const HOLE_KEYS = ['code', 'object', 'reason', 'line'];
 const RECORD_KEYS = ['path', 'sha256', 'spec', 'parts', 'exit_code', 'holes', 'reported'];
-const ROW_KEYS: Record<string, readonly string[]> = {
-  inputs: ['path', 'status', 'sha256'],
-  refusals: ['code', 'object', 'found', 'required', 'detail'],
-  reported: ['code', 'set', 'part', 'source', 'count', 'spans'],
-  holes: HOLE_KEYS,
-};
 const UNDECIDED_KEYS = ['partial-top', 'depth-tie', 'mixed-source-states'];
 /**
  * Report-only `reported` rows other than the source-cover row, each with its closed key order as the
@@ -55,26 +51,40 @@ const REPORTED_KEYS: Record<string, { keys: readonly string[]; optional?: string
     nested: { undecided_px: UNDECIDED_KEYS, native_samples: ['overlap_px', 'inverted_px'] },
   },
 };
-/** Why a `reported` row does not have its code's closed key order, or null when it does. */
-function reportedRowShape(row: JsonObject): string | null {
+const pixelCount = (value: unknown): boolean => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+
+/** Why a `reported` row does not match its producer shape, or null when it does. */
+function reportedRowShape(row: JsonObject, coverKeys: readonly string[]): string | null {
   const shape = typeof row.code === 'string' && Object.hasOwn(REPORTED_KEYS, row.code) ? REPORTED_KEYS[row.code]! : null;
   if (shape === null) {
-    return Object.keys(row).join(',') === ROW_KEYS.reported!.join(',') ? null : `must have ${ROW_KEYS.reported!.join(', ')}`;
+    if (!hasOrderedKeys(row, coverKeys)) return `must have ${coverKeys.join(', ')}`;
+    if (!isReportText(row.source)) return '.source must be text';
+    if (!pixelCount(row.count)) return '.count must be a non-negative safe integer';
+    if (!Array.isArray(row.spans)) return '.spans must be a list';
+  } else {
+    const expected = shape.optional !== undefined && Object.keys(row).length === shape.keys.length + 1
+      ? [...shape.keys, shape.optional] : shape.keys;
+    if (!hasOrderedKeys(row, expected)) {
+      return `with code ${String(row.code)} must have ${shape.keys.join(', ')}${shape.optional === undefined ? '' : ` and optional ${shape.optional}`}`;
+    }
+    for (const [key, nested] of Object.entries(shape.nested)) {
+      if (!Object.hasOwn(row, key)) continue;
+      const value = row[key];
+      if (!isObject(value) || !hasOrderedKeys(value, nested)) return `.${key} must have ${nested.join(', ')}`;
+      if (!nested.every(field => pixelCount(value[field]))) return `.${key} must contain non-negative safe integers`;
+    }
+    if (shape.keys.some(key => key.endsWith('_px') && key !== 'undecided_px' && !pixelCount(row[key]))) {
+      return 'pixel counts must be non-negative safe integers';
+    }
+    if (row.code === 'PARTS_DRAW_ORDER_INVERTED' && (!isReportText(row.front) || !Array.isArray(row.source_layers)
+      || !Array.from(row.source_layers).every(isReportText))) {
+      return 'needs text front and a list of text source_layers';
+    }
   }
-  const keys = Object.keys(row);
-  const expected = shape.optional !== undefined && keys.length === shape.keys.length + 1 ? [...shape.keys, shape.optional] : shape.keys;
-  if (keys.join(',') !== expected.join(',')) {
-    return `with code ${String(row.code)} must have ${shape.keys.join(', ')}${shape.optional === undefined ? '' : ` and optional ${shape.optional}`}`;
-  }
-  for (const [key, nested] of Object.entries(shape.nested)) {
-    if (!(key in row)) continue;
-    const value = row[key];
-    if (!isObject(value) || Object.keys(value).join(',') !== nested.join(',')) return `.${key} must have ${nested.join(', ')}`;
-  }
+  if (!isReportText(row.part) || (row.set !== null && !isReportText(row.set))) return 'needs text part and text or null set';
   return null;
 }
-const STATUSES = ['read', 'missing', 'unreadable', 'absent'];
-/** The roots a clone does not carry, as the path is written; a link inside the project is followed as for the parts verdict. */
+/** The roots a clone does not carry. */
 const isIgnoredRoot = (root: string): boolean => [...IGNORED_DIRS, 'node_modules', '.git'].includes(root);
 const RUN = 'run rig-parts check-parts --parts <assembled dir> --out <project>/evidence and advance with --parts-check evidence/parts-check.json --parts <assembled dir>; a clone does not carry derived/, outputs/ or scratch/, and every later check rereads the bound report';
 
@@ -83,9 +93,6 @@ export function isPartsCheckMove(entry: JsonObject): boolean {
   return entry.from_stage === 'parts' && entry.stage === (entry.order === PROJECT_STAGE_ORDER ? 'rigging' : 'parts-review');
 }
 
-const literal = (value: Json | undefined): value is string => typeof value === 'string' && value !== ''
-  && !isAbsolute(value) && !value.includes('\\') && value.split('/').every(segment => segment !== '' && segment !== '.' && segment !== '..');
-const code = (value: Json | undefined): boolean => typeof value === 'string' && /^[A-Z][A-Z0-9_]*$/.test(value);
 const finding = (code: string, path: string, why: string, remedy: string): Finding => ({ code, path, message: `${path}: ${why}; ${remedy}` });
 
 /** Read the report recorded by record parts, without treating its ignored output path as retained evidence. */
@@ -108,34 +115,27 @@ export function recordedPartsCheck(dir: string, project: JsonObject): Buffer | F
 
 /** Only fresh paths in the same evidence namespace that next uses for checks. */
 export function newPartsCheckDestination(dir: string, path: string): boolean {
-  if (!path.endsWith(`/${PARTS_CHECK_FILE}`) || !/^evidence\/(?:parts-check-[1-9][0-9]*\/)?parts-check\.json$/.test(path)) return false;
-  const segments = path.split('/');
-  let current = dir;
-  for (const [index, segment] of segments.entries()) {
-    current = join(current, segment);
-    try {
-      if (!lstatSync(current).isDirectory() || index === segments.length - 1) return false;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return false;
-    }
-  }
-  return true;
+  return isFreshPartsCheckDestination(dir, path);
 }
 
 /** Read the retained report bytes at a project-relative path, the way both the writer and the check do. */
 export function readPartsCheckBytes(dir: string, path: Json | undefined, at: string): Buffer | Finding {
   const unread = (why: string): Finding => finding('PARTS_CHECK_UNREAD', at, why, RUN);
-  if (!literal(path)) return unread('the report needs a literal project-relative path');
+  if (!literalPartsPath(path)) return unread('the report needs a literal project-relative path');
   // Contained as the parts verdict is: as written, and with every link on its way followed.
   let file: string;
+  let rel: string;
   try {
     const root = realpathSync(dir);
     file = realpathSync(resolve(dir, path));
-    const rel = relative(root, file);
-    if (rel === '' || rel.startsWith('..') || isAbsolute(rel)) return unread(`${path} leaves the project through a link`);
+    const contained = containedPartsPath(root, file);
+    if (contained === null) return unread(`${path} leaves the project through a link`);
+    rel = contained;
     if (!statSync(file).isFile()) return unread(`${path} is not a regular file`);
   } catch { return unread(`${path} is not there`); }
-  if (isIgnoredRoot(path.split('/')[0]!)) return unread(`${path} is under an ignored root and would not survive a clone`);
+  if (isIgnoredRoot(path.split('/')[0]!) || isIgnoredRoot(rel.split(sep)[0]!)) {
+    return unread(`${path} is under an ignored root and would not survive a clone`);
+  }
   try {
     return readFileSync(file);
   } catch (error) {
@@ -143,11 +143,11 @@ export function readPartsCheckBytes(dir: string, path: Json | undefined, at: str
   }
 }
 
-function parseReport(bytes: Buffer): JsonObject | null {
-  try {
-    const value = JSON.parse(bytes.toString('utf8')) as Json;
-    return isObject(value) ? value : null;
-  } catch { return null; }
+/** The staged writer can supply already bound bytes before the evidence file exists. */
+function partsCheckBytesFor(dir: string, path: Json | undefined, at: string, read?: () => Buffer): Buffer | Finding {
+  if (read === undefined) return readPartsCheckBytes(dir, path, at);
+  if (!literalPartsPath(path)) return finding('PARTS_CHECK_UNREAD', at, 'the report needs a literal project-relative path', RUN);
+  return read();
 }
 
 /** Closed producer shapes. The v2 route and exclusion rows are declarations. */
@@ -156,61 +156,10 @@ function reportShape(report: JsonObject): string | null {
   if (report.spec !== PARTS_CHECK_SPEC && !v2) return `spec is ${JSON.stringify(report.spec ?? null)}, not ${PARTS_CHECK_SPEC} or ${PARTS_CHECK_SPEC_V2}`;
   if (report.stage !== 'parts') return `stage is ${JSON.stringify(report.stage ?? null)}, not parts`;
   const topKeys = v2 ? REPORT_KEYS_V2 : REPORT_KEYS;
-  if (Object.keys(report).join(',') !== topKeys.join(',')) return `top-level keys must be ${topKeys.join(', ')} in that order`;
+  if (!hasOrderedKeys(report, topKeys)) return `top-level keys must be ${topKeys.join(', ')} in that order`;
   if (!isObject(report.parts)) return 'parts must be an object';
   if (!Number.isSafeInteger(report.exit_code)) return 'exit_code must be an integer';
-  for (const [key, keys] of Object.entries(ROW_KEYS)) {
-    const rows = report[key];
-    if (!Array.isArray(rows)) return `${key} must be a list`;
-    for (const [index, row] of rows.entries()) {
-      if (key === 'reported' && isObject(row)) {
-        const why = reportedRowShape(row);
-        if (why !== null) return `${key}[${index}]${why.startsWith('.') ? '' : ' '}${why}`;
-      } else if (!isObject(row) || Object.keys(row).join(',') !== keys.join(',')) return `${key}[${index}] must have ${keys.join(', ')}`;
-      if (key !== 'inputs' && !code(row.code)) return `${key}[${index}].code must be a SCREAMING_SNAKE_CASE code`;
-    }
-  }
-  const paths = new Set<string>();
-  for (const [index, row] of (report.inputs as JsonObject[]).entries()) {
-    if (!literal(row.path) || paths.has(row.path)) return `inputs[${index}].path must be a unique relative POSIX path`;
-    paths.add(row.path);
-    if (!STATUSES.includes(String(row.status))) return `inputs[${index}].status must be ${STATUSES.join(', ')}`;
-    if (row.status === 'read' ? !(typeof row.sha256 === 'string' && /^[a-f0-9]{64}$/.test(row.sha256)) : row.sha256 !== null) {
-      return `inputs[${index}].sha256 must be a sha256 for a read file and null otherwise`;
-    }
-  }
-  for (const [index, row] of (report.holes as JsonObject[]).entries()) {
-    if (['object', 'reason', 'line'].some(key => typeof row[key] !== 'string')) return `holes[${index}] needs text object, reason and line`;
-  }
-  return v2 ? v2Shape(report) : null;
-}
-
-function v2Shape(report: JsonObject): string | null {
-  const route = report.route;
-  if (!isObject(route) || Object.keys(route).join(',') !== 'value,source') return 'route must have value, source in that order';
-  if (route.value !== 'unknown' && route.value !== 'see-through' && route.value !== 'layered-file') {
-    return 'route.value must be see-through, layered-file or unknown';
-  }
-  if (route.value === 'unknown' ? route.source !== null : !literal(route.source)
-    || !(report.inputs as JsonObject[]).some(input => input.path === route.source && input.status === 'read')) {
-    return 'route.source must be null for unknown or name a SHA-256-bound read input for a declared route';
-  }
-  const exclusions = report.not_applicable;
-  if (!Array.isArray(exclusions)) return 'not_applicable must be a list';
-  if (route.value !== 'layered-file') return exclusions.length ? 'not_applicable must be empty outside the layered-file route' : null;
-  if (exclusions.length !== PLATE_CODES.length) return 'not_applicable must list the four plate rows for layered-file';
-  for (const [index, row] of exclusions.entries()) {
-    if (!isObject(row) || Object.keys(row).join(',') !== HOLE_KEYS.join(',')) {
-      return `not_applicable[${index}] must have ${HOLE_KEYS.join(', ')}`;
-    }
-    if (row.code !== PLATE_CODES[index] || row.object !== 'parts' || typeof row.reason !== 'string' || typeof row.line !== 'string') {
-      return `not_applicable[${index}] must be ${PLATE_CODES[index]} for parts with text reason and line`;
-    }
-  }
-  if ((report.holes as JsonObject[]).some(row => typeof row.code === 'string' && PLATE_CODES.includes(row.code))) {
-    return 'holes must exclude the four not_applicable plate rows for layered-file';
-  }
-  return null;
+  return partsCheckRowsShape(report, reportedRowShape) ?? (v2 ? partsCheckV2Shape(report) : null);
 }
 
 /** Read v2 exclusions only from a report that matches the producer contract. */
@@ -220,55 +169,6 @@ export function partsCheckV2Report(report: JsonObject): { holes: JsonObject[]; n
   return { holes: report.holes as JsonObject[], notApplicable: report.not_applicable as JsonObject[] };
 }
 
-/** Every regular file under the root, by relative POSIX path, hashed; a symlink or special file is named. */
-function inventory(root: string): { files: Map<string, string>; other: string[] } {
-  const files = new Map<string, string>();
-  const other: string[] = [];
-  const walk = (abs: string, rel: string): void => {
-    for (const entry of readdirSync(abs, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
-      const path = rel === '' ? entry.name : `${rel}/${entry.name}`;
-      const stat = lstatSync(join(abs, entry.name));
-      if (stat.isDirectory()) walk(join(abs, entry.name), path);
-      else if (stat.isFile()) files.set(path, sha256(readFileSync(join(abs, entry.name))));
-      else other.push(path);
-    }
-  };
-  walk(root, '');
-  return { files, other };
-}
-
-/** Why the report no longer matches the assembled parts on disk, or null when it does. */
-function staleness(dir: string, partsRoot: string, inputs: JsonObject[]): string[] | null {
-  let root: string;
-  try {
-    root = resolve(realpathSync(dir), partsRoot);
-    const stat = lstatSync(root);
-    if (stat.isSymbolicLink() || !stat.isDirectory()) return [`${partsRoot} is not a directory`];
-  } catch { return [`${partsRoot} is not a directory`]; }
-  const { files, other } = inventory(root);
-  const manifest = files.has('parts.json') ? parseReport(readFileSync(join(root, 'parts.json'))) : null;
-  const scenes = [manifest?.scene, ...asArray(manifest?.alternates).filter(isObject).map(set => set.scene)];
-  // The producer excludes this declared root mask from its report inputs (#1177).
-  const excludesFigureMask = scenes.some(scene => isObject(scene) && scene.figure_mask === 'figure_rig.png');
-  const reasons = other.map(path => `${path} is not a regular file`);
-  const named = new Set<string>();
-  for (const row of inputs) {
-    const path = String(row.path);
-    named.add(path);
-    const now = files.get(path);
-    if (row.status === 'read') {
-      if (now === undefined) reasons.push(`${path} is gone`);
-      else if (now !== row.sha256) reasons.push(`${path} changed after the check`);
-    } else if (row.status === 'absent') {
-      if (now !== undefined) reasons.push(`${path} was absent at the check and exists now`);
-    } else reasons.push(`${path} was ${String(row.status)} at the check`);
-  }
-  for (const path of files.keys()) {
-    if (!named.has(path) && !(excludesFigureMask && path === 'figure_rig.png')) reasons.push(`${path} is not in the report's inputs`);
-  }
-  return reasons.length === 0 ? null : reasons;
-}
-
 /**
  * Validate one recorded `parts_check`. Always: the closed shape, the retained bytes hashing to `sha256`,
  * the report's spec and shape, the copied fields, and a passing report. At the move only: the report
@@ -276,17 +176,17 @@ function staleness(dir: string, partsRoot: string, inputs: JsonObject[]): string
  */
 export function partsCheckFindings(dir: string, record: Json | undefined, path: string, atMove: boolean, read?: () => Buffer): Finding[] {
   const invalid = (why: string): Finding[] => [finding('PARTS_CHECK_INVALID', path, why, `record the report through advance; ${RUN}`)];
-  if (!isObject(record) || Object.keys(record).length !== RECORD_KEYS.length || !RECORD_KEYS.every(key => key in record)) {
+  if (!isObject(record) || Object.keys(record).length !== RECORD_KEYS.length || !RECORD_KEYS.every(key => Object.hasOwn(record, key))) {
     return invalid(`must have exactly ${RECORD_KEYS.join(', ')}`);
   }
-  if (!literal(record.parts)) return invalid('parts must be the literal project-relative assembled root');
+  if (!literalPartsPath(record.parts)) return invalid('parts must be the literal project-relative assembled root');
   if (typeof record.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(record.sha256)) return invalid('sha256 must be the report bytes\' sha256');
-  const bytes = read ? read() : readPartsCheckBytes(dir, record.path, `${path}.path`);
+  const bytes = partsCheckBytesFor(dir, record.path, `${path}.path`, read);
   if (!Buffer.isBuffer(bytes)) return [bytes];
   if (sha256(bytes) !== record.sha256) {
     return [finding('PARTS_CHECK_CHANGED', `${path}.sha256`, `${String(record.path)} no longer hashes to the recorded sha256`, 'restore the retained report bytes the move recorded; a new check is recorded by a new parts → rigging move')];
   }
-  const report = parseReport(bytes);
+  const report = parsePartsCheckReport(bytes);
   if (report === null) return [finding('PARTS_CHECK_UNREAD', `${path}.path`, `${String(record.path)} is not a JSON object`, RUN)];
   const shape = reportShape(report);
   if (shape !== null) return invalid(`${String(record.path)}: ${shape}`);
@@ -299,7 +199,7 @@ export function partsCheckFindings(dir: string, record: Json | undefined, path: 
     return [finding('PARTS_CHECK_FAILED', path, `the report records exit_code ${String(report.exit_code)}${codes.length === 0 ? '' : ` and refusals ${codes.join(', ')}`}`, 'fix the refused parts, rerun rig-parts check-parts and advance with the passing report')];
   }
   if (atMove) {
-    const reasons = staleness(dir, record.parts, report.inputs as JsonObject[]);
+    const reasons = partsCheckStaleness(dir, record.parts, report.inputs as JsonObject[]);
     if (reasons !== null) {
       const shown = reasons.slice(0, 3).join('; ') + (reasons.length > 3 ? `; and ${reasons.length - 3} more` : '');
       return [finding('PARTS_CHECK_STALE', path, `the report does not match the parts under ${record.parts}: ${shown}`, 'rerun rig-parts check-parts on the assembled parts as they are now and advance with that report')];
@@ -310,9 +210,9 @@ export function partsCheckFindings(dir: string, record: Json | undefined, path: 
 
 /** The writer's copy of the report: path and sha256 of its bytes, and spec, exit_code, holes and reported as written. */
 export function partsCheckRecord(dir: string, reportPath: string, partsRoot: string, path: string, read?: () => Buffer): { record: JsonObject } | { refusal: Finding } {
-  const bytes = read ? read() : readPartsCheckBytes(dir, reportPath, `${path}.path`);
+  const bytes = partsCheckBytesFor(dir, reportPath, `${path}.path`, read);
   if (!Buffer.isBuffer(bytes)) return { refusal: bytes };
-  const report = parseReport(bytes);
+  const report = parsePartsCheckReport(bytes);
   if (report === null) return { refusal: finding('PARTS_CHECK_UNREAD', `${path}.path`, `${reportPath} is not a JSON object`, RUN) };
   const copy = (value: Json | undefined): Json => value === undefined ? null : structuredClone(value);
   return { record: { path: reportPath, sha256: sha256(bytes), spec: copy(report.spec), parts: partsRoot,
@@ -358,7 +258,7 @@ export function retainedPartsInputs(dir: string, project: JsonObject, manifestSh
     const receipt = move.parts_check;
     const bytes = readPartsCheckBytes(dir, receipt.path, 'advances.parts_check.path');
     if (!Buffer.isBuffer(bytes) || partsCheckFindings(dir, receipt, 'advances.parts_check', false, () => bytes).length) continue;
-    const report = parseReport(bytes);
+    const report = parsePartsCheckReport(bytes);
     if (!report) continue;
     const inputs = new Map(asArray(report.inputs).flatMap(input => isObject(input) && input.status === 'read'
       && typeof input.path === 'string' && typeof input.sha256 === 'string' ? [[input.path, input.sha256] as const] : []));

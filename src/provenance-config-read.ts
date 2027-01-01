@@ -1,7 +1,6 @@
 import { createHash } from 'node:crypto';
-import { lstatSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { readFileSync, realpathSync, withExternalCheckRead } from './check-reads.ts';
+import { lstatSync, readFileSync, realpathSync, withExternalCheckRead } from './check-reads.ts';
 import { finiteFragment } from './choices-fragments.ts';
 import { decodeRecordObject } from './record-json.ts';
 import type { JsonObject } from './templates.ts';

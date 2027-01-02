@@ -4,7 +4,8 @@ import { join } from 'node:path';
 import type { Json, JsonObject } from '../src/templates.ts';
 import { decodeReviewAct, reviewActFindings, reviewActVerdict } from '../src/review-act.ts';
 import { jobHash } from '../src/job-outbox.ts';
-import { checkReviews, handoff, handoffCommand, type ReviewCtx } from '../src/review.ts';
+import { checkReviews, type ReviewCtx } from '../src/review.ts';
+import { handoff, handoffCommand } from '../src/review-handoff.ts';
 import { tempDir } from './helpers.ts';
 
 describe('review handoff and retained act audit', () => {

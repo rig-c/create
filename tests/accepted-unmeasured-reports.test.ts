@@ -10,7 +10,7 @@ import { derivedPlanFields } from '../src/derived-plan.ts';
 import { freshProjectRecord } from '../src/init.ts';
 import { stepStatusCommand } from '../src/progress-writers.ts';
 import { PINNED_PACKAGES } from '../src/pins.ts';
-import { handoffCommand } from '../src/review.ts';
+import { handoffCommand } from '../src/review-handoff.ts';
 import { structureSnapshotCommand } from '../src/structure-snapshot.ts';
 import type { JsonObject } from '../src/templates.ts';
 import { arr, obj } from './fixtures.ts';

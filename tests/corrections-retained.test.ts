@@ -9,7 +9,7 @@ import { PROJECT_STAGE_ORDER } from '../src/stages.ts';
 import type { JsonObject } from '../src/templates.ts';
 import { advanceCommand, checkProject, correctionCommand, testClock } from './clock.ts';
 import { nextProject } from '../src/next.ts';
-import { handoff } from '../src/review.ts';
+import { handoff } from '../src/review-handoff.ts';
 import { legacyViewSince, roots, fixture, load, check, rejected, recordPartsCorrection, closePartsCorrection, retainedCorrection, openCorrection, resetCorrections } from './corrections-fixture.ts';
 
 afterEach(resetCorrections);

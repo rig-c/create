@@ -5,7 +5,7 @@ import { EXAMPLE_NOW } from '../scripts/example-time.ts';
 import { checkProject } from '../src/check.ts';
 import { currentRecordHash, outputSetHash } from '../src/current.ts';
 import { nextProject } from '../src/next.ts';
-import { handoffCommand } from '../src/review.ts';
+import { handoffCommand } from '../src/review-handoff.ts';
 import { ADVANCE_ACCEPTED_PRODUCER_SKIP_SINCE } from '../src/stage-progress.ts';
 import type { JsonObject } from '../src/templates.ts';
 import { withPublishedCurrentDirection } from './current-direction-publication-fixture.ts';

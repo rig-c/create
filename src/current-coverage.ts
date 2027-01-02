@@ -276,7 +276,8 @@ export function rigBuildWrapperPngCoverage(
     && typeof input.path === 'string' && posix.basename(input.path) === 'layers.json');
   if (wrappers.length === 0) return;
   const names = wrappers.map(input => `${input.role} ${input.path}`).join(', ');
-  const refusal = !(Date.parse(recordedAt) < Date.parse(RIG_BUILD_WRAPPER_PNGS_SINCE));
+  const parsed = Date.parse(recordedAt);
+  const refusal = !Number.isFinite(parsed) || parsed >= Date.parse(RIG_BUILD_WRAPPER_PNGS_SINCE);
   const path = 'current.rig.run';
   const guidance = refusal
     ? `Rigs recorded from ${RIG_BUILD_WRAPPER_PNGS_SINCE} require the leaf PNG inventory.`

@@ -4,7 +4,7 @@ import { closeSync, fchmodSync, openSync, renameSync, unlinkSync, writeFileSync 
 import { readFileSync, realpathSync, statSync } from './check-reads.ts';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 import { asArray, isObject, readJsonObject, type Ctx } from './check-context.ts';
-import { sameArtworkFor } from './init.ts';
+import { sameArtworkFor } from './init-artwork.ts';
 import { acquireBoundJobWrite } from './job-writer.ts';
 import { toolSubject } from './history-subjects.ts';
 import { paintingRegistrationNotice, transparentPaintingBorder, type CanvasSize } from './painting-opacity.ts';

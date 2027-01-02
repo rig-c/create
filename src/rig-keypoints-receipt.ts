@@ -6,7 +6,7 @@ import { literalFile } from './choices.ts';
 import { sha256 } from './current.ts';
 import { decodeRecordJson } from './record-json.ts';
 import { refuse } from './refusal.ts';
-import { boundPathExclusion } from './structure.ts';
+import { boundPathExclusion } from './structure-bound-paths.ts';
 import type { Json, JsonObject } from './templates.ts';
 import { isEligibleBoundPath } from './writer-commit-paths.ts';
 

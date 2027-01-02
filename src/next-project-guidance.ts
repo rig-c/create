@@ -3,7 +3,7 @@ import { isObject, type Finding, type Item } from './check-context.ts';
 import { CURRENT_DIRECTION_PATH } from './current-direction.ts';
 import { shellWord } from './job-acts.ts';
 import { Refusal } from './refusal.ts';
-import { handoff } from './review.ts';
+import { handoff } from './review-handoff.ts';
 import { PLAN_STEPS, PAUSED_STAGE, type PlanStep } from './stages.ts';
 import { CURRENT_POST_QUESTION } from './waypoints.ts';
 import { CURRENT_SCENE_PATH } from './scene.ts';

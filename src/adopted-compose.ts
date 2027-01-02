@@ -4,7 +4,7 @@ import { dirname, join, posix, resolve } from 'node:path';
 import { isObject } from './check-context.ts';
 import { currentShapeFindings, sha256, treeFiles } from './current.ts';
 import type { CommandResult } from './command-result.ts';
-import { adoptedOutputBindings } from './record-adopt.ts';
+import { adoptedOutputBindings } from './record-adopt-bindings.ts';
 import { Refusal, refuse, USAGE_EXIT } from './refusal.ts';
 import { readVersions } from './review.ts';
 import type { Json, JsonObject } from './templates.ts';

@@ -8,7 +8,7 @@ import { interviewCommand } from '../src/interview.ts';
 import { nextCommand } from '../src/next.ts';
 import { recordCommand } from '../src/record.ts';
 import { Refusal } from '../src/refusal.ts';
-import { handoffCommand } from '../src/review.ts';
+import { handoffCommand } from '../src/review-handoff.ts';
 import { TEMPLATES_DIR } from '../src/templates.ts';
 import { cli, gitEnv, run, tempDir, treeDigest } from './helpers.ts';
 

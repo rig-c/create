@@ -8,7 +8,7 @@ import { checkProject, isObject } from '../src/check.ts';
 import { currentShapeFindings, PARTS_REPLACEMENT_SPEC, sha256 } from '../src/current.ts';
 import { recordCommand } from '../src/record.ts';
 import { partsReplacementApi } from '../src/record-replacement.ts';
-import { handoff } from '../src/review.ts';
+import { handoff } from '../src/review-handoff.ts';
 import { signoffCommand } from '../src/signoff.ts';
 import { structureSnapshotCommand } from '../src/structure-snapshot.ts';
 import { TEMPLATES_DIR, type JsonObject } from '../src/templates.ts';

@@ -5,7 +5,7 @@ import { composeStageFindings, idleSearchLimitReached, readComposeRefusal, RETAI
 import { COMPOSE_VALUE_INVALID, ComposeValueError, composeValueFinding, readComposeValue } from './compose-value.ts';
 import { currentRigFileBinding, sha256 } from './current.ts';
 import { asArray, isObject } from './job-publication-json.ts';
-import { adoptedOutputBindings } from './record-adopt.ts';
+import { adoptedOutputBindings } from './record-adopt-bindings.ts';
 import { sceneBinding, sceneBytes } from './scene.ts';
 import type { Json, JsonObject } from './templates.ts';
 import { decodeWindJson, eligibleWindClips, legacyEligibleWindRefusalClips, WITH_IDLE } from './compose-wind-evidence-json.ts';

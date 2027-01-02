@@ -11,7 +11,7 @@ import { readVerbatim } from '../src/record-input.ts';
 import { Refusal } from '../src/refusal.ts';
 import { reopenLapseWarnings } from '../src/reopen-lapses.ts';
 import { remedyForFinding } from '../src/next.ts';
-import { handoff } from '../src/review.ts';
+import { handoff } from '../src/review-handoff.ts';
 import { signoffCommand } from '../src/signoff.ts';
 import { checkSignoffTarget, selectSignoffTarget, SIGNOFF_TARGET_SINCE } from '../src/signoff-target.ts';
 import type { JsonObject } from '../src/templates.ts';

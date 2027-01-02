@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from './check-reads.ts';
 import { asArray, isObject, type Finding } from './check-context.ts';
 import { literalFile } from './choices.ts';
-import { structurePathIsIgnored } from './structure.ts';
+import { structurePathIsIgnored } from './structure-bound-paths.ts';
 import type { JsonObject } from './templates.ts';
 import { fail, FROZEN_RUN_SPECS, hex64, isFrozenRunSpec, literal, RUN_RECORD_SINCE, RunRecordError } from './run-record-spec.ts';
 import { validateRunRecord } from './run-record-validate.ts';

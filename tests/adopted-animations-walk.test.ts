@@ -9,7 +9,7 @@ import { asArray, collectItems } from '../src/check.ts';
 import { interviewOptionsCommand } from '../src/choice-writers.ts';
 import { optionContext, optionFile, OPTIONS_SPEC } from '../src/choices.ts';
 import type { NextReport } from '../src/next.ts';
-import type { Handoff } from '../src/review.ts';
+import type { Handoff } from '../src/review-handoff.ts';
 import type { Json, JsonObject } from '../src/templates.ts';
 import { withPublishedCurrentDirection } from './current-direction-publication-fixture.ts';
 import { dispatchCli } from './dispatch-cli.ts';

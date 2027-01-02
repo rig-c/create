@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { lstatSync, readFileSync, realpathSync } from './check-reads.ts';
 import { asArray, isObject, type Finding } from './check-context.ts';
-import { adoptedOutputBindings, legacyMotionRegistration } from './record-adopt.ts';
+import { adoptedOutputBindings, legacyMotionRegistration } from './record-adopt-bindings.ts';
 import { runArgvProblem } from './run-record-spec.ts';
 import { type Json, type JsonObject } from './templates.ts';
 import { motionFramesMatch } from './current-bindings-motion-report.ts';
@@ -201,7 +201,12 @@ export function currentShapeFindings(kind: CurrentKind, node: Json | undefined, 
   const findings: Finding[] = [];
   if (typeof node.at !== 'string' || !Number.isFinite(Date.parse(node.at)) || new Date(node.at).toISOString() !== node.at) findings.push(malformed(`${path}.at`, 'expected a UTC ISO-8601 instant'));
   if (typeof node.built_by !== 'string' || !node.built_by.trim()) findings.push(malformed(`${path}.built_by`, 'expected a nonempty string'));
-  if (!isObject(node.built_with) || Object.values(node.built_with).some(v => typeof v !== 'string' || !v)) findings.push(malformed(`${path}.built_with`, 'expected { package: version }'));
+  const invalidBuiltWithKey = (key: string): boolean => !key || key === '__proto__' || key === 'constructor' || key === 'prototype';
+  if (!isObject(node.built_with) || Object.keys(node.built_with).some(key => {
+    if (invalidBuiltWithKey(key) || !Object.hasOwn(node.built_with as JsonObject, key)) return true;
+    const v = (node.built_with as JsonObject)[key];
+    return typeof v !== 'string' || !v;
+  })) findings.push(malformed(`${path}.built_with`, 'expected { package: version }'));
   const version = adoptedVersion(node);
   if (node.adopted !== undefined && version === undefined) findings.push(malformed(`${path}.adopted`, 'expected { version } with a positive legacy version number'));
   const pairs = checkOutputFiles(kind, node, project, version, path, findings);

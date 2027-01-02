@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { lstatSync, readFileSync, realpathSync } from './check-reads.ts';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 import { asArray, isObject, type Item } from './check-context.ts';
-import { structurePathIsIgnored } from './structure.ts';
+import { structurePathIsIgnored } from './structure-bound-paths.ts';
 import { hasRoundedInteger } from './record-json.ts';
 import { checkNoDuplicateKeys } from './packages-upgrade-json.ts';
 import { CHOICE_ORDER_SPEC } from './stages.ts';

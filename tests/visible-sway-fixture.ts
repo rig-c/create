@@ -7,7 +7,7 @@ import { sha256 } from '../src/current.ts';
 import { entryReference, referenceArgument } from '../src/plan-bar-amendments.ts';
 import { planCommand } from '../src/plan-writers.ts';
 import { recordCommand } from '../src/record.ts';
-import { handoffCommand } from '../src/review.ts';
+import { handoffCommand } from '../src/review-handoff.ts';
 import { TEMPLATES_DIR, type JsonObject } from '../src/templates.ts';
 import { VISIBLE_SWAY_SPEC } from '../src/visible-sway.ts';
 import { arr, obj } from './fixtures.ts';

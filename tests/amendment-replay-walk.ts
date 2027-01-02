@@ -6,7 +6,7 @@ import { checkProject } from '../src/check.ts';
 import { outputRoot, sha256 } from '../src/current.ts';
 import { MOTION_SEAMS_INVENTORY, MOTION_SEAMS_REPORT } from '../src/direction-motion-seams.ts';
 import { formatNext, nextProject } from '../src/next.ts';
-import { handoff } from '../src/review.ts';
+import { handoff } from '../src/review-handoff.ts';
 import { CONFIG, current, PARTS_STAGE, readProject } from './amendment-replay-fixtures.ts';
 import { directionPublicationMove, withCurrentDirectionPublisher } from './current-direction-publication-fixture.ts';
 import { createFixtureStore } from './fixture-cache.ts';

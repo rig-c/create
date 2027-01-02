@@ -5,7 +5,7 @@ import { currentRigConfigBinding, outputSetHash, treeFiles } from '../src/curren
 import { nextProject } from '../src/next.ts';
 import { PINNED_PACKAGES } from '../src/pins.ts';
 import { recordCommand } from '../src/record.ts';
-import { handoff } from '../src/review.ts';
+import { handoff } from '../src/review-handoff.ts';
 import { TEMPLATES_DIR, type JsonObject } from '../src/templates.ts';
 import { checkProject, testClock } from './clock.ts';
 import { tempDir, treeDigest } from './helpers.ts';

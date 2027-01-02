@@ -7,7 +7,7 @@ import { nextProject } from '../src/next.ts';
 import { planCommand } from '../src/plan-writers.ts';
 import { stepStatusCommand } from '../src/progress-writers.ts';
 import { recordCommand } from '../src/record.ts';
-import { handoff } from '../src/review.ts';
+import { handoff } from '../src/review-handoff.ts';
 import { STEP_PLAN_SCHEMA } from '../src/stages.ts';
 import type { JsonObject } from '../src/templates.ts';
 import { isUnmeasuredRow } from '../src/unmeasured.ts';

@@ -7,7 +7,7 @@ import { amendCommand } from '../src/amend-writer.ts';
 import { checkProject } from '../src/check.ts';
 import { interviewCommand } from '../src/interview.ts';
 import { nextCommand, nextProject } from '../src/next.ts';
-import { handoff, handoffCommand } from '../src/review.ts';
+import { handoff, handoffCommand } from '../src/review-handoff.ts';
 import { CURRENT_RIG_FILES_SINCE, currentRecordHash, outputSetHash, sha256 } from '../src/current.ts';
 import { planCommand } from '../src/plan-writers.ts';
 import { advanceCommand } from '../src/progress-writers.ts';

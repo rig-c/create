@@ -42,7 +42,7 @@ export const currentRecordHash = (node: JsonObject): string => sha256(JSON.strin
 
 export const hex64 = (value: Json | undefined): value is string => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 export const literal = (path: Json | undefined): path is string => typeof path === 'string' && path.length > 0 && !path.startsWith('/')
-  && !/^[A-Za-z]:/.test(path) && !path.includes('\\') && !path.includes('\0')
+  && !/^[A-Za-z]:/.test(path) && !path.includes('\\') && !path.includes('\0') && !/[\uD800-\uDFFF]/u.test(path)
   && path.split('/').every(part => part !== '' && part !== '.' && part !== '..');
 
 /** Whether a `built_from` entry may name `path`: never a run record, never the compose check report. */
@@ -138,6 +138,7 @@ export function hashStaleWhy(dir: string, binding: JsonObject): string | undefin
 }
 
 export function regularProjectFile(dir: string, rel: string): string | undefined {
+  if (!literal(rel)) return undefined;
   try {
     const file = join(dir, rel);
     if (realpathSync(file) !== join(realpathSync(dir), rel) || !lstatSync(file).isFile()) return undefined;

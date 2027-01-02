@@ -5,7 +5,7 @@ import { ChoiceError } from './choices.ts';
 import { sceneBinding, sceneBytes, SceneError } from './scene.ts';
 import { resolveAnswerValue } from './scene-authority.ts';
 import { directionHash, directionJson, objects } from './direction.ts';
-import { boundPathExclusion } from './structure.ts';
+import { boundPathExclusion } from './structure-bound-paths.ts';
 import type { Json, JsonObject } from './templates.ts';
 
 export const CAMERA_SCENE_BINDING_SINCE = '2026-11-28T00:00:00Z';

@@ -9,7 +9,7 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { asArray, isObject, type Finding } from './check-context.ts';
 import { readProject } from './feedback.ts';
 import { toolSubject } from './history-subjects.ts';
-import { IGNORED_DIRS } from './init.ts';
+import { IGNORED_DIRS } from './ignored-dirs.ts';
 import { partsStructureSnapshot } from './job-acts.ts';
 import { tryJobDirectoryLock } from './job-outbox.ts';
 import { assertCleanProjectStep, commitToolWrite } from './project-step-commit.ts';

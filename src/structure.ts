@@ -5,7 +5,6 @@ import { asArray, isObject, type Finding } from './check-context.ts';
 import { collectSignoffs } from './check-signoffs.ts';
 import { currentFindings, currentHash, currentOutputSupersedesSignoff, currentShapeFindings, isRunRecordFile, sha256 } from './current.ts';
 import { draftFileUnavailable } from './drafts.ts';
-import { IGNORED_DIRS } from './init.ts';
 import { ownerChatAuthorityFinding } from './owner-chat.ts';
 import { latestPartsVerdictStatus, recordedPartsVerdict } from './parts-verdict-record.ts';
 import { refuse, Refusal } from './refusal.ts';
@@ -13,36 +12,24 @@ import { collectReopens, liveSignoff } from './reopen.ts';
 import { hasStageOrder, stageIndex } from './stages.ts';
 import { sorted } from './step-hash.ts';
 import type { Json, JsonObject } from './templates.ts';
-import { ignoredPath, pathExclusion, trackablePaths, type BoundPathOptions } from './structure-paths.ts';
+import {
+  structurePathIsIgnored, boundPathExclusion, isRetainedBoundPath, trackableBoundPaths, type BoundPathOptions,
+} from './structure-bound-paths.ts';
 import {
   STRUCTURE_SCHEMA, conflictingEntry, currentSnapshot, meshEntries, structureDelta,
 } from './structure-declarations.ts';
 import { retainedJson, type Binding } from './structure-files.ts';
 import { PARTS_ROOT, digest, readPartsConfig, structureBinding } from './structure-current-source.ts';
 
-export { retainedJson, STRUCTURE_SCHEMA, structureDelta, type BoundPathOptions };
+export {
+  retainedJson, STRUCTURE_SCHEMA, structureDelta,
+  structurePathIsIgnored, boundPathExclusion, isRetainedBoundPath, trackableBoundPaths, type BoundPathOptions,
+};
 
 const recordDate = (value: Json | undefined): number => typeof value === 'string' ? Date.parse(value) : NaN;
 const add = (out: Finding[], code: string, path: string, why: string): void => {
   out.push({ code, path, message: `${path}: ${why}; numbered draft structure snapshots are historical — restore the retained snapshot and draft config, or record current.parts with rig-create record parts and run rig-create structure-snapshot` });
 };
-
-export function structurePathIsIgnored(dir: string, path: string): boolean {
-  return ignoredPath(IGNORED_DIRS, dir, path);
-}
-
-export function boundPathExclusion(dir: string, path: string, options?: BoundPathOptions): string | undefined {
-  return pathExclusion(IGNORED_DIRS, dir, path, options);
-}
-
-export function isRetainedBoundPath(dir: string, path: string): boolean {
-  return boundPathExclusion(dir, path) === undefined;
-}
-
-/** Filter bound project-relative paths to those trackable under hard-coded rules and Git exclusions. */
-export function trackableBoundPaths(dir: string, paths: readonly string[], options?: BoundPathOptions): string[] {
-  return trackablePaths(IGNORED_DIRS, dir, paths, options);
-}
 
 type CurrentPartsTarget = { subject: 'current.parts'; record_sha256: string; files_sha256: string };
 type CurrentPartsApproval = { index: number; at: number; signoff_at: string; target: CurrentPartsTarget; structure: Binding };
@@ -117,8 +104,13 @@ export function currentPartsApproval(project: JsonObject, at = Infinity): Curren
     .sort((a, b) => b.at - a.at || b.index - a.index)[0];
   if (!approval) return;
   const { target, structure, verbatim, draft_id, evidence } = approval.record;
-  if (draft_id !== undefined || evidence !== undefined || !isObject(target) || Object.keys(target).length !== 3
-    || target.subject !== 'current.parts' || !digest(target.record_sha256) || !digest(target.files_sha256) || !structureBinding(structure)
+  if (Object.hasOwn(approval.record, 'draft_id') && draft_id !== undefined) return;
+  if (Object.hasOwn(approval.record, 'evidence') && evidence !== undefined) return;
+  if (!isObject(target) || Object.keys(target).length !== 3
+    || !Object.hasOwn(target, 'subject') || target.subject !== 'current.parts'
+    || !Object.hasOwn(target, 'record_sha256') || !digest(target.record_sha256)
+    || !Object.hasOwn(target, 'files_sha256') || !digest(target.files_sha256)
+    || !structureBinding(structure)
     || ownerChatAuthorityFinding(approval.record, `signoffs[${approval.index}]`, verbatim)) return;
   return { index: approval.index, at: approval.at, signoff_at: String(approval.record.at),
     target: { subject: 'current.parts', record_sha256: target.record_sha256, files_sha256: target.files_sha256 }, structure };

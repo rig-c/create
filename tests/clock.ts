@@ -22,7 +22,7 @@ import * as plan from '../src/plan-writers.ts';
 import * as preparedInputs from '../src/prepared-inputs.ts';
 import * as progress from '../src/progress-writers.ts';
 import * as pauses from '../src/pause.ts';
-import * as review from '../src/review.ts';
+import * as reviewHandoff from '../src/review-handoff.ts';
 import * as sceneWriters from '../src/scene-writers.ts';
 import * as signoff from '../src/signoff.ts';
 import * as cli from '../src/cli.ts';
@@ -51,7 +51,7 @@ export const checkDirections = (ctx: Parameters<typeof direction.checkDirections
   direction.checkDirections(ctx, current, selected, currentOverride);
 export const assertCorrectionApproval = (dir: string, project: JsonObject, stage: string, signature?: JsonObject): void =>
   correctionWriters.assertCorrectionApproval(dir, project, stage, current, signature);
-export const handoff = (dir: string, rig: number | null): ReturnType<typeof review.handoff> => review.handoff(dir, rig, current);
+export const handoff = (dir: string, rig: number | null): ReturnType<typeof reviewHandoff.handoff> => reviewHandoff.handoff(dir, rig, current);
 export const directionCommand = (args: string[], hooks?: directionWriters.DirectionWriteHooks): ReturnType<typeof directionWriters.directionCommand> =>
   directionWriters.directionCommand(args, current, hooks);
 export const sceneCommand = (args: string[], hooks?: sceneWriters.SceneWriteHooks): ReturnType<typeof sceneWriters.sceneCommand> =>
@@ -65,7 +65,7 @@ export const collectionCommand = at(pins.collectionCommand);
 export const collectionInitCommand = at(collectionWriters.collectionInitCommand);
 export const correctionCommand = (args: string[], runner?: import('../src/review-read.ts').ReviewReadRunner): ReturnType<typeof correctionWriters.correctionCommand> => correctionWriters.correctionCommand(args,current,runner);
 export const diffClassesCommand = at(diffClasses.diffClassesCommand);
-export const handoffCommand = at(review.handoffCommand);
+export const handoffCommand = at(reviewHandoff.handoffCommand);
 export const intakeReportCommand = at(intake.intakeReportCommand);
 export const interviewAnswerCommand = at(choiceWriters.interviewAnswerCommand);
 export const interviewCommand = at(interview.interviewCommand);

@@ -6,7 +6,7 @@ import { isDeepStrictEqual as equal } from 'node:util';
 import { asArray, isObject, type Finding, type Item } from './check-context.ts';
 import { classify } from './check-interview.ts';
 import { checkInterviewPickTime, choiceAdoption, literalFile, optionFile, selection, sha256, validateChoice, validateContext, validateSet } from './choices.ts';
-import { structurePathIsIgnored } from './structure.ts';
+import { structurePathIsIgnored } from './structure-bound-paths.ts';
 import { readProject } from './feedback.ts';
 import { acquireBoundJobWrite } from './job-writer.ts';
 import { toolSubject } from './history-subjects.ts';

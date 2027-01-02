@@ -51,7 +51,9 @@ export function validPublicationResult(value: unknown): value is PublicationResu
     return keys[0] === first && !keys.includes(undefined) && new Set(keys).size === keys.length;
   }
   if (value.kind !== undefined && value.kind !== 'package') return false;
-  return hasOwnFields(value, 'path', 'selector') && literalPublicationPath(value.path) && validSelector(value.selector);
+  const expectedKeys = Object.hasOwn(value, 'kind') ? 3 : 2;
+  return Object.keys(value).length === expectedKeys
+    && hasOwnFields(value, 'path', 'selector') && literalPublicationPath(value.path) && validSelector(value.selector);
 }
 
 // A changed selection during reconciliation is stale work. At enqueue time it

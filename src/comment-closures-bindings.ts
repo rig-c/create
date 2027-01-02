@@ -74,7 +74,8 @@ function parseAfterArray(value: unknown, path: string): CommentFileBinding[] {
   let previous = '';
   for (const [index, entry] of value.entries()) {
     const itemPath = `${path}.after[${index}]`;
-    if (!isObject(entry) || Object.keys(entry).length !== 2 || !literalPath(entry.path) || !hex64(entry.sha256)) {
+    if (!isObject(entry) || Object.keys(entry).length !== 2 || !Object.hasOwn(entry, 'path') || !Object.hasOwn(entry, 'sha256')
+      || !literalPath(entry.path) || !hex64(entry.sha256)) {
       invalid(itemPath, 'expected { path, sha256 } with a literal project-relative path and a 64-hex sha256');
     }
     if (!(previous < entry.path)) {

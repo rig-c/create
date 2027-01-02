@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
-import { posix, relative, resolve, sep } from 'node:path';
+import { isAbsolute, posix, relative, resolve, sep } from 'node:path';
 import { type MeshEditAct, type MeshEditEntry, type MeshEditResult } from './mesh-edit.ts';
 import type { Json, JsonObject } from './templates.ts';
 
@@ -56,9 +56,9 @@ export function checkMeshResult(result: MeshEditResult, context: MeshResultConte
   if (prior) return meshDeltaRefusal('Parts reported a new write for an already completed act attachment; replay from the recorded revision');
   const out = resolve(input.out);
   const revision = relative(dir, out).split(sep).join('/');
-  if (!revision || revision === '..' || revision.startsWith('../')) return meshDeltaRefusal('Parts must return a retained project-relative revision');
+  if (!revision || isAbsolute(revision) || revision === '..' || revision.startsWith('../')) return meshDeltaRefusal('Parts must return a retained project-relative revision');
   const written = result.written.map(path => {
-    if (posix.isAbsolute(path) || path.split('/').some(piece => !piece || piece === '.' || piece === '..')) {
+    if (posix.isAbsolute(path) || path.includes('\\') || path.split('/').some(piece => !piece || piece === '.' || piece === '..')) {
       return meshDeltaRefusal('Parts written paths must be literal paths relative to the revision');
     }
     return correctionBinding(dir, `${revision}/${path}`);

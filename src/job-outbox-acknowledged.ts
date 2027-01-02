@@ -14,7 +14,15 @@ export interface AcknowledgedPartsDisplay {
 export type PublishedPartsInventory = Pick<AcknowledgedPartsDisplay['parts'], 'manifest' | 'images'>;
 
 export function isPublicationTime(value: unknown): value is string {
-  return typeof value === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z$/.test(value) && Number.isFinite(Date.parse(value));
+  if (typeof value !== 'string') return false;
+  const match = /^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d):(\d\d)(?:\.\d+)?Z$/.exec(value);
+  if (!match) return false;
+  const [year, month, day, hour, minute, second] = match.slice(1).map(Number);
+  const parsed = Date.parse(value);
+  if (!Number.isFinite(parsed)) return false;
+  const check = new Date(Date.UTC(year!, month! - 1, day!, hour!, minute!, second!));
+  return check.getUTCFullYear() === year && check.getUTCMonth() === month! - 1 && check.getUTCDate() === day
+    && check.getUTCHours() === hour && check.getUTCMinutes() === minute && check.getUTCSeconds() === second;
 }
 
 export function validPartsDisplay(value: unknown): value is AcknowledgedPartsDisplay {

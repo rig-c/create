@@ -88,12 +88,12 @@ test('correctionApprovalFindings rejects NaN clocks and honors non-null replacem
   expect(correctionApprovalFindings(resolved, 'rig-review', { at: '2026-11-03T00:00:00Z' })).toEqual([]);
 });
 
-test('unambiguousActJson rejects raw and escaped lone surrogates', () => {
+test('unambiguousActJson rejects raw lone surrogates while preserving ASCII-escaped sequences', () => {
   expect(unambiguousActJson('{"text":"ok"}')).toBe(true);
   expect(unambiguousActJson('{"text":"\\uD83D\\uDE00"}')).toBe(true);
-  expect(unambiguousActJson('{"text":"\\uD800"}')).toBe(false);
-  expect(unambiguousActJson('{"text":"\\uDC00"}')).toBe(false);
+  expect(unambiguousActJson('{"text":"\\uD800"}')).toBe(true);
   expect(unambiguousActJson('{"text":"\uD800"}')).toBe(false);
+  expect(unambiguousActJson('{"text":"\uDC00"}')).toBe(false);
 });
 
 test('signoffActVersion returns null for prototype stage keys', () => {

@@ -260,7 +260,11 @@ export function readWriterBinding(root: string): WriterBinding | null {
   const path = join(realpathSync(root), JOB_BINDING_FILE);
   let value: WriterBinding;
   try { value = privateJson(path) as WriterBinding; }
-  catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null; throw error; }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    if ((error as NodeJS.ErrnoException).code === 'JOB_PRIVATE_STORAGE_INVALID') throw error;
+    refuse('JOB_BINDING_INVALID', 'project.json: malformed private live-job binding; reopen the job through rig-create job open');
+  }
   if (!value || typeof value !== 'object' || Array.isArray(value)
     || value.schema !== 'rig-create/job-binding@1'
     || !value.identity || typeof value.identity !== 'object' || Array.isArray(value.identity)

@@ -2,7 +2,7 @@ import { historicalStepAmendments } from './amend.ts';
 import { asArray, collectItems, declaredStepOutputFinding, isObject, loadCollection, type CheckReport, type Finding, type Item } from './check.ts';
 import { currentFindings, type CurrentKind } from './current.ts';
 import { collectReopens, reopenTime, type Reopen } from './reopen.ts';
-import { statusTransitionFinding } from './stage-progress.ts';
+import { transitionIssue as statusTransitionFinding } from './stage-step-transition.ts';
 import type { JsonObject } from './templates.ts';
 
 export const DERIVED_PLAN_SINCE = '2026-12-03T22:00:00.000Z';

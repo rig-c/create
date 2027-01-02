@@ -4,7 +4,7 @@ import { basename, dirname, join } from 'node:path';
 import { lstatSync, readFileSync } from './check-reads.ts';
 import type { Finding } from './check-context.ts';
 import { gitSpawnError, spawnGitSync } from './git-spawn.ts';
-import { gitIdentityArgs } from './init.ts';
+import { gitIdentityArgs } from './git-identity.ts';
 import { type CurrentPublicationOutput } from './job-outbox.ts';
 import { assertProjectWriterVersion } from './package-upgrades.ts';
 import { CREATE_PACKAGE, runningCreateVersion } from './pins.ts';
@@ -86,6 +86,7 @@ function commitChanges(
   const paths = changed.map(entry => entry.path).sort();
   const assetPaths = paths.filter(path => boundHashes?.has(path));
   const gitHashes = assetPaths.length ? gitRead(dir, ['hash-object', '--', ...assetPaths]).trim().split('\n') : [];
+  if (gitHashes.length !== assetPaths.length) throw new Error('git hash-object returned an unexpected entry count');
   const gitAssetHashes = new Map(assetPaths.map((path, i) => [path, gitHashes[i]!]));
   const changes = paths.map(path => {
     const full = join(dir, path);
@@ -311,7 +312,9 @@ export function commitCurrentPublication(
     for (const path of new Set([...pathsFrom(visible.stdout), ...blobs.keys()])) {
       try {
         const oid = blobs.get(path);
-        const bytes = readFileSync(join(dir, path));
+        const full = join(dir, path);
+        if (!lstatSync(full).isFile()) throw new Error('nonregular publication input');
+        const bytes = readFileSync(full);
         const hash = oid && createHash(oid.length === 64 ? 'sha256' : 'sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
         if (oid && hash === oid) continue;
       } catch { /* Report unavailable input as a missing Git binding. */ }

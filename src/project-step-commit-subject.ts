@@ -1,5 +1,5 @@
 import { posix } from 'node:path';
-import { type CurrentKind } from './current.ts';
+import { type CurrentKind } from './current-inventory.ts';
 
 export type Step = 'scene' | CurrentKind;
 const MAX_SUBJECT = 72;
@@ -10,7 +10,7 @@ const UPSTREAM_PRIMARY: Record<(typeof UPSTREAM_ORDER)[number], readonly string[
   parts: ['outputs/parts', 'outputs/parts/rig/parts.json'],
 };
 
-export const cleanToken = (text: string): string => text.replace(/[\r\n\t\0]+/g, ' ').replace(/\s+/g, ' ').trim();
+export const cleanToken = (text: string): string => text.replace(/[\x00-\x1f\x7f\uD800-\uDFFF]+/g, ' ').replace(/\s+/g, ' ').trim();
 
 export interface StepBinding {
   path: string;

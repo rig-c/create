@@ -54,7 +54,7 @@ export function checkRiggingInterviewPainting(ctx: Ctx): void {
     .map(s => s.at).filter(Number.isFinite) : [];
   if (!isObject(exit) && historicalDates.length === 0) return;
   const at = isObject(exit) ? Date.parse(String(exit.at)) : Math.min(...historicalDates);
-  const old = at < Date.parse(RIGGING_INTERVIEW_PAINTING_SINCE);
+  const old = Number.isFinite(at) && at < Date.parse(RIGGING_INTERVIEW_PAINTING_SINCE);
   const boundary = isObject(exit) && exit.order === PROJECT_STAGE_ORDER ? 'rigging' : 'rigging-interview';
   (old ? ctx.warnings : ctx.refusals).push({
     code: old ? 'RIGGING_INTERVIEW_PAINTING_LEGACY' : 'RIGGING_INTERVIEW_PAINTING_REQUIRED',
@@ -133,7 +133,7 @@ export function isUnsignedCurrentPause(ctx: Pick<Ctx, 'project' | 'items'>, entr
 
 /** Read only the document kind here; checkProject already validates its seal. */
 export function composedPost(dir: string, project: JsonObject, at = Infinity): boolean {
-  const reopens = collectReopens(project, []).filter(r => !(r.at > at));
+  const reopens = collectReopens(project, []).filter(r => Number.isFinite(r.at) && !(r.at > at));
   const post = asArray(project.versions).filter(isObject).filter(v => v.kind === 'post' && liveSignoff(reopens, 'post', Date.parse(String(v.at)))).at(-1);
   if (!post || !isObject(post.provenance) || !isObject(post.provenance.direction) || typeof post.provenance.direction.path !== 'string') return false;
   try {
@@ -152,7 +152,7 @@ export function composeChoice(project: JsonObject, dir: string): boolean {
 
 /** Shared predicate for the current direction or numbered post that `direction-review` awaits. */
 export function directionReviewPostState(dir: string, project: JsonObject, at = Infinity, { historicalMove = false } = {}): DirectionReviewPostState {
-  const reopens = collectReopens(project, []).filter(r => !(r.at > at));
+  const reopens = collectReopens(project, []).filter(r => Number.isFinite(r.at) && !(r.at > at));
   const versions = asArray(project.versions).filter(isObject);
   const postVersions = versions.filter(
     v => v.kind === 'post' && typeof v.n === 'number' && liveSignoff(reopens, 'post', Date.parse(String(v.at))),
@@ -165,7 +165,7 @@ export function directionReviewPostState(dir: string, project: JsonObject, at = 
   if (isObject(direction) && currentShapeFindings('direction', direction).length === 0) {
     const recordedAt = Date.parse(String(direction.at));
     // Re-recording replaces current.direction; its latest timestamp cannot date the historical move.
-    if ((recordedAt <= at || (historicalMove && postN === null)) && liveSignoff(reopens, 'post', recordedAt)) {
+    if (Number.isFinite(recordedAt) && (recordedAt <= at || (historicalMove && postN === null)) && liveSignoff(reopens, 'post', recordedAt)) {
       return { ready: true, latestPost, postN, nextPostN, composed: true, currentScene: undefined, missingScene: false, missing: [] };
     }
   }
@@ -248,7 +248,7 @@ export function checkAcceptedAdvance(ctx: Ctx, from: string, move: JsonObject | 
         const finding = { code: 'ADVANCE_ACCEPTED_PRODUCER_SKIP', path,
           message: `${path}: ${report} reports SKIP/no-parts for ${checks}. Restore the Parts inputs for the listed checks, rerun rig-parts compose, and use rig-create record direction before rig-create advance accepted.` };
         if (forwardWrite) ctx.refusals.unshift(finding);
-        else if (at >= Date.parse(ADVANCE_ACCEPTED_PRODUCER_SKIP_SINCE)) ctx.refusals.push(finding);
+        else if (!Number.isFinite(at) || at >= Date.parse(ADVANCE_ACCEPTED_PRODUCER_SKIP_SINCE)) ctx.refusals.push(finding);
         else ctx.warnings.push(finding);
       }
     }
@@ -257,7 +257,7 @@ export function checkAcceptedAdvance(ctx: Ctx, from: string, move: JsonObject | 
     const path = 'project.json.stage';
     const finding = { code: 'ADVANCE_ACCEPTED_INCOMPLETE', path, message: `${path}: ${missing.join('. ')}.` };
     if (forwardWrite) ctx.refusals.unshift(finding);
-    else if (at >= Date.parse(ADVANCE_ACCEPTED_SINCE)) ctx.refusals.push(finding);
+    else if (!Number.isFinite(at) || at >= Date.parse(ADVANCE_ACCEPTED_SINCE)) ctx.refusals.push(finding);
     else ctx.warnings.push(finding);
   }
   if (!noPost) checkAcceptedDirectionPublication(ctx, move, forwardWrite, citation => forwardWrite
@@ -266,6 +266,7 @@ export function checkAcceptedAdvance(ctx: Ctx, from: string, move: JsonObject | 
 }
 
 export function stepStatusEntry(step: JsonObject, status: string, by: string, now: number): JsonObject {
+  if (!Number.isFinite(now)) throw new RangeError('step-status timestamp must be a finite epoch ms');
   const entry: JsonObject = { schema: STEP_STATUS_SCHEMA, from_status: step.status ?? 'pending', status, by, at: new Date(now).toISOString() };
   if (status === 'done' && step.phase === 'rig') {
     if (step.id === PHYSICS_PLAN_STEP) entry.physics_declaration_required = true;

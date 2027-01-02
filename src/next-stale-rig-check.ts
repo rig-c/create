@@ -7,7 +7,7 @@ import { lstatSync, readFileSync, realpathSync } from './check-reads.ts';
 import { asArray, isObject } from './check.ts';
 import { literalFile } from './choices.ts';
 import { currentHash, sha256 } from './current.ts';
-import type { NextMove } from './next.ts';
+import type { NextMove } from './next-report.ts';
 import { partsReplacementApi } from './record-replacement.ts';
 import { parseRigCheckReport, RIG_CHECK_REPORT_FILE } from './rig-check-report.ts';
 import { validateRunRecord } from './run-record.ts';

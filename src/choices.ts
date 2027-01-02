@@ -2,28 +2,40 @@
 import { SceneError, committedScene } from './scene.ts';
 import { acceptedReviewVerdict, readVersions } from './review.ts';
 import { isDeepStrictEqual as equal } from 'node:util';
-import { answered, asArray, collectItems, collectSignoffs, collectionQuestion, loadCollection, isDecision, isObject, type Ctx, type Finding, type Item } from './check.ts';
+import { answered, collectItems, collectSignoffs, collectionQuestion, loadCollection, isObject, type Ctx, type Finding, type Item } from './check.ts';
 import { withProjectRestore } from './project-carry.ts';
 import { COMPOSE_WIND_COMMAND, COMPOSE_WIND_GUIDANCE, composeWindDeclaration, composeWindEnforced, composeWindOptionFindings, DIRECTION_PHYSICS_CLIP_UNDECLARED, readComposeWind, readComposeWindResult, undeclaredComposeWind, type PhysicsOnlyClips } from './compose-wind.ts';
-import { OWNER_CHAT_SOURCE, ownerChatAuthorityFinding } from './owner-chat.ts';
+import { OWNER_CHAT_SOURCE } from './owner-chat.ts';
 import { matchesInterviewPublication } from './interview-publication.ts';
 import { collectReopens, liveSignoff } from './reopen.ts';
 import { sorted } from './step-hash.ts';
-import { approvalStageOfGuide, currentStepPlan, hasStageOrder, interviewStageOfGuide, stepPlanValue } from './stages.ts';
+import { approvalStageOfGuide, hasStageOrder, interviewStageOfGuide, stepPlanValue } from './stages.ts';
 import { WAYPOINT_ASKS } from './waypoints.ts';
 import type { Json, JsonObject } from './templates.ts';
 import { OPTIONS_SPEC, CHOICE_SPEC, FRAMING_DECISION_MISSING, CHOICE_ANSWERS_SINCE, sha256, text, date, ID_PATTERN, id, objects, ChoiceError, fail, invalid, badChoice, choiceAdoption, optionFile } from './choices-files.ts';
 import { validateContext, validateAnsweredContext } from './choices-context.ts';
 import { assemble, checkConstraints, sameChoiceValue as sameFragmentValue } from './choices-fragments.ts';
-import { compositionChronology } from './choices-chronology.ts';
 import { choiceVerbatim, projectSelection, recommendedValueOption, validateProjectedDecision, type Selection } from './choices-selection.ts';
 import { validateAsks } from './choices-set-shape.ts';
 import { checkWindChoice, pendingWindFindings } from './choices-wind-findings.ts';
+import {
+  refusalBaseline, interviewPickTimeFinding, checkInterviewPickTime, compositionPickTimeFinding,
+  ownerDelegationValid, matchesChoiceVerbatim,
+} from './choices-authority.ts';
+import {
+  pendingInterviewOptions, pendingInterviewOptionsPath, hasPendingOther, isUndecidedDelegation,
+} from './choices-item-state.ts';
 
 export { OPTIONS_SPEC, CHOICE_SPEC, FRAMING_DECISION_MISSING, CHOICE_ANSWERS_SINCE, SCENE_CONTEXT_SINCE, INTERVIEW_PAINTING_FIRST_SINCE, sha256, ChoiceError, choiceAdoption, literalFile, optionFile } from './choices-files.ts';
 export { expectedRigContextKind, currentRigOptionContext, optionContext, compositionModelIdleDuration, declaredCompositionDuration, compositionOptionLabel, compositionOptionText, validateContext, optionContextFiles, postOptionRigWasReplaced } from './choices-context.ts';
-
 export { CHOICE_ORDER_SPEC } from './stages.ts';
+export { type Selection } from './choices-selection.ts';
+export { choiceVerbatim, recommendedValueOption };
+export {
+  refusalBaseline, interviewPickTimeFinding, checkInterviewPickTime, compositionPickTimeFinding,
+  ownerDelegationValid, matchesChoiceVerbatim,
+};
+export { pendingInterviewOptions, pendingInterviewOptionsPath, hasPendingOther, isUndecidedDelegation };
 
 function resolvedValue(project: JsonObject, question: string, collection: JsonObject | null = null): Json | undefined {
   const item = collectItems(project, { collection }).find(i => i.id === question);
@@ -35,10 +47,10 @@ function resolvedValue(project: JsonObject, question: string, collection: JsonOb
 export function applicableAsks(project: JsonObject, item: Item, set?: JsonObject, collection: JsonObject | null = null): string[] {
   if (item.kind !== 'waypoint') return [item.id];
   if (!Object.hasOwn(WAYPOINT_ASKS, item.id)) return [];
-  const rig = resolvedValue(project, 'rig_type',collection);
+  const rig = resolvedValue(project, 'rig_type', collection);
   const projection = objects(set?.asks).find(a => a.id === 'projection');
   const offeredVisible = objects(projection?.options).some(o => isObject(o.fragment) && o.fragment.project === 'visible');
-  const currentAssemble = resolvedValue(project, 'assemble',collection);
+  const currentAssemble = resolvedValue(project, 'assemble', collection);
   return (WAYPOINT_ASKS[item.id] ?? []).filter(a => (a.required_for === undefined || (a.required_for === 'fullscreen.game_logic' ? rig === 'fullscreen.game_logic' : rig !== 'fullscreen.game_logic'))
     && (a.id !== 'ground' || item.id !== 'assemble' || offeredVisible || (isObject(currentAssemble) && currentAssemble.project === 'visible'))).map(a => a.id);
 }
@@ -63,15 +75,12 @@ export function validateSet(project: JsonObject, item: Item, set: JsonObject, co
   });
 }
 
-export type { Selection } from './choices-selection.ts';
-export { choiceVerbatim, recommendedValueOption } from './choices-selection.ts';
-
 export function selection(set: JsonObject, choice: JsonObject): Selection {
   return projectSelection(set, choice, { spec: CHOICE_SPEC, text, badChoice, invalid });
 }
 
 export function checkChoiceConstraints(set: JsonObject, choice: JsonObject, fragments: Map<string, Json>): void {
-  checkConstraints(set, choice, fragments, { objects, asArray, fail });
+  checkConstraints(set, choice, fragments, { objects, asArray: value => Array.isArray(value) ? value : [], fail });
 }
 
 function answersAt(project: JsonObject, at: number, collection: JsonObject | null = null): JsonObject {
@@ -80,73 +89,13 @@ function answersAt(project: JsonObject, at: number, collection: JsonObject | nul
     const field = item.kind === 'framing' ? 'answer' : 'guide';
     const all = [...objects(item.record.history), ...(isObject(item.raw) ? [item.raw] : [])];
     if (isObject(item.raw) && item.raw.basis === 'inherited' && collection && isObject(item.raw.from) && item.raw.from.collection === collection.name && typeof item.raw.from.question === 'string') {
-      const source = collectionQuestion(collection,item.raw.from.question);
+      const source = collectionQuestion(collection, item.raw.from.question);
       if (source) all.push(...objects(source.history));
       if (item.state.state === 'user' || item.state.state === 'delegated') all.push(item.state.answer);
     }
-    item.record[field] = all.filter(a => date(a.at) <= at).sort((a,b) => date(b.at) - date(a.at))[0] ?? null;
+    item.record[field] = all.filter(a => date(a.at) <= at).sort((a, b) => date(b.at) - date(a.at))[0] ?? null;
   }
   return snapshot;
-}
-
-/** Validate the transition allowance independently of the decision being replaced. */
-export function refusalBaseline(answer: JsonObject): JsonObject[] {
-  if (answer.refusal_baseline !== undefined && (!Array.isArray(answer.refusal_baseline) || answer.refusal_baseline.some(entry =>
-    !isObject(entry) || Object.keys(entry).length !== 3 || !text(entry.code) || !text(entry.path)
-    || !Number.isSafeInteger(entry.count) || Number(entry.count) <= 0))) badChoice('refusal_baseline must contain only code, path and positive integer count');
-  return (answer.refusal_baseline ?? []) as JsonObject[];
-}
-
-export function interviewPickTimeFinding(answer: JsonObject, set: JsonObject, path: string): Finding | undefined {
-  if (answer.source !== OWNER_CHAT_SOURCE) return;
-  const field = `${path}.said_at`;
-  const saidAt = date(answer.said_at);
-  if (saidAt < date(set.drafted_at)) return { code: 'INTERVIEW_PICK_PREDATES_OPTIONS', path: field,
-    message: `${field}: ${String(answer.said_at)} precedes drafted_at ${String(set.drafted_at)} of option set ${String(set.id)}. Show the retained options and relay a pick the owner made after seeing them, with the actual --said-at.` };
-  const publication = isObject(answer.choice) && isObject(answer.choice.publication) ? answer.choice.publication : undefined;
-  if (publication && saidAt < date(publication.published_at)) return { code: 'INTERVIEW_PICK_PREDATES_PUBLICATION', path: field,
-    message: `${field}: ${String(answer.said_at)} precedes ${String(publication.published_at)} of cited Review publication ${String(publication.publication_id)}. Relay the owner's pick for that publication with the actual --said-at.` };
-}
-
-export function checkInterviewPickTime(answer: JsonObject, set: JsonObject, path: string, warnings: Finding[], refusals?: Finding[]): void {
-  const finding = interviewPickTimeFinding(answer, set, path);
-  if (!finding) return;
-  if (answer.relay_chronology_checked !== undefined) (refusals ?? warnings).push(finding);
-  else warnings.push({ ...finding,
-    message: `${finding.path}: this pick was relayed by an earlier release without this chronology check. The pick stands; no action is needed.` });
-}
-
-export function compositionPickTimeFinding(project: JsonObject, answer: JsonObject, set: JsonObject, path: string, writing = false): Finding | undefined {
-  if (set.question !== 'post_composition' || answer.source !== OWNER_CHAT_SOURCE || !isObject(answer.choice)) return;
-  return compositionChronology(project, answer, set, answer.choice, path, writing, {
-    date, currentStepPlan, text, asArray, isObject, objects,
-  });
-}
-
-export function ownerDelegationValid(itemId: string, set: JsonObject, answer: JsonObject, projected: Selection): boolean {
-  const choice = isObject(answer.choice) ? answer.choice : undefined;
-  if (!('owner_delegated' in answer)) return choice?.delegation_reason === undefined;
-  const ask = objects(set.asks)[0];
-  const recommended = recommendedValueOption(objects(ask?.options));
-  const pick = objects(choice?.picks)[0];
-  return itemId === 'post_composition' && answer.owner_delegated === true && !projected.delegated && projected.pending.length === 0
-    && text(answer.owner_words) && text(answer.said_at) && text(answer.relayed_by)
-    && !ownerChatAuthorityFinding(answer, 'interview.post.items[post_composition].guide', answer.owner_words)
-    && recommended !== undefined && pick !== undefined && pick.option_id === recommended.id
-    && (choice?.registered_at === undefined || choice.delegation_reason === recommended.reason);
-}
-
-export function matchesChoiceVerbatim(question: string, answer: JsonObject, choice: JsonObject, projected: Selection, path: string): boolean {
-  // A relay of options registered by interview-options keeps the owner's exact words.
-  if (question === 'post_composition' && answer.source === OWNER_CHAT_SOURCE && choice.registered_at !== undefined) {
-    return text(answer.owner_words) && answer.verbatim === answer.owner_words;
-  }
-  // Older relays stored the displayed contributions here, including Auto.
-  if (answer.verbatim === choiceVerbatim(objects(choice.picks), choice.note)) return true;
-  return (projected.autos.length > 0 || answer.owner_delegated === true)
-    && answer.source === OWNER_CHAT_SOURCE && text(answer.owner_words) && text(answer.said_at) && text(answer.relayed_by)
-    && answer.verbatim === answer.owner_words
-    && !ownerChatAuthorityFinding(answer, path, answer.verbatim);
 }
 
 export function validateChoice(dir: string, project: JsonObject, item: Item, answer: JsonObject, warn?: (why: string) => void): JsonObject {
@@ -157,21 +106,22 @@ export function validateChoice(dir: string, project: JsonObject, item: Item, ans
   if (choice.publication !== undefined && (answer.source !== OWNER_CHAT_SOURCE || !matchesInterviewPublication(choice.publication, item.id, set.id, choice.set))) {
     fail('INTERVIEW_PUBLICATION_INVALID', `${item.path}.choice.publication: restore the exact job, publication and option set binding recorded with the owner-chat pick`);
   }
-  validateSet(answersAt(project, date(set.drafted_at), loadCollection(dir)), item, set);
+  const collection = loadCollection(dir);
+  validateSet(answersAt(project, date(set.drafted_at), collection), item, set, collection);
   validateAnsweredContext(dir, project, set, date(answer.at), warn);
   if (!text(answer.by) || answer.by.toLowerCase() === 'agent' || !Number.isFinite(date(answer.at))) badChoice('a selection needs a human identity and valid clock');
   const projected = selection(set, choice);
   if (answer.delegated !== projected.delegated || !equal(answer.asks, projected.asks) || !matchesChoiceVerbatim(item.id, answer, choice, projected, item.path)
-    || (projected.value === undefined ? 'value' in answer : !sameChoiceValue(answer.value, projected.value))) badChoice('answer state, asks, value or verbatim differs from selected contributions');
+    || (projected.value === undefined ? Object.hasOwn(answer, 'value') : !sameChoiceValue(answer.value, projected.value))) badChoice('answer state, asks, value or verbatim differs from selected contributions');
   if (!ownerDelegationValid(item.id, set, answer, projected)) {
     badChoice("owner_delegated requires true on post_composition with relayed owner chat and the set's recommended value option");
   }
   if (projected.pending.length && item.path !== 'intake.choice.answer') {
-    const stage = approvalStageOfGuide(item.id,item.kind === 'post',true);
-    const reopens = collectReopens(project,[]).filter(r => r.at <= date(answer.at));
+    const stage = approvalStageOfGuide(item.id, item.kind === 'post', true);
+    const reopens = collectReopens(project, []).filter(r => r.at <= date(answer.at));
     // History does not become invalid merely because a later resolved answer was signed.
-    const end = objects(item.record.history).concat(isObject(item.raw) ? [item.raw] : []).filter(a => date(a.at) > date(answer.at)).reduce((n,a) => Math.min(n,date(a.at)),Infinity);
-    if (collectSignoffs(project,[]).some(s => (s.stage === stage || s.stage === interviewStageOfGuide(item.id,item.kind === 'post',true)) && s.checkpoint === null && s.at >= date(answer.at) && s.at < end && liveSignoff(reopens,s.stage,s.at))) fail('INTERVIEW_CHOICE_REQUIRED','Other is pending; redraft with a tailored value option and have the person explicitly pick it before approval');
+    const end = objects(item.record.history).concat(isObject(item.raw) ? [item.raw] : []).filter(a => date(a.at) > date(answer.at)).reduce((n, a) => Math.min(n, date(a.at)), Infinity);
+    if (collectSignoffs(project, []).some(s => (s.stage === stage || s.stage === interviewStageOfGuide(item.id, item.kind === 'post', true)) && s.checkpoint === null && s.at >= date(answer.at) && s.at < end && liveSignoff(reopens, s.stage, s.at))) fail('INTERVIEW_CHOICE_REQUIRED', 'Other is pending; redraft with a tailored value option and have the person explicitly pick it before approval');
   }
   validateProjectedDecision(set, choice, answer, projected, {
     date, text, badChoice, invalid, fail,
@@ -190,32 +140,6 @@ function legacyScene(ctx: Ctx, path: string): (why: string) => void {
     if (ctx.warnings.some(w => w.code === 'INTERVIEW_OPTIONS_SCENE_LEGACY' && w.path === path)) return;
     ctx.warnings.push({ code: 'INTERVIEW_OPTIONS_SCENE_LEGACY', path, message: `${path}: option set ${why}; preserve the record and redraft against the current context when this question is asked again` });
   };
-}
-
-export function pendingInterviewOptions(item: Item): JsonObject | undefined {
-  const binding = item.record.pending_options;
-  return isObject(binding) ? binding : undefined;
-}
-
-export function pendingInterviewOptionsPath(item: Item): string {
-  return item.path.replace(/\.(answer|guide)$/, '.pending_options');
-}
-
-export function hasPendingOther(item: Item): boolean {
-  const answer = item.state.state === 'user' || item.state.state === 'delegated'
-    ? item.state.answer
-    : isObject(item.raw) ? item.raw : null;
-  return answer !== null && asArray(answer.asks).some(ask => isObject(ask) && ask.state === 'other-pending');
-}
-
-export function isUndecidedDelegation(item: Item): boolean {
-  if (item.state.state === 'delegated') return !item.state.decided;
-  if (item.state.state === 'user') {
-    return ('agent_decision' in item.state.answer
-      || asArray(item.state.answer.asks).some(a => isObject(a) && a.state === 'delegated'))
-      && !isDecision(item.state.answer.agent_decision);
-  }
-  return false;
 }
 
 function windForOptions(dir: string, project: JsonObject, set: JsonObject) {
@@ -312,7 +236,7 @@ export function checkChoices(ctx: Ctx, windProducer?: PhysicsOnlyClips): void {
       try {
         const { set } = optionFile(ctx.dir, item.record.pending_options);
         const drafted = date(set.drafted_at);
-        validateSet(ctx.project, item, set,ctx.collection);
+        validateSet(ctx.project, item, set, ctx.collection);
         validateContext(ctx.dir, ctx.project, set, drafted, false, legacyScene(ctx, `${item.path}.pending_options`));
         (composeWindEnforced(drafted) ? ctx.refusals : ctx.warnings)
           .push(...postCompositionWindFindings(ctx.dir, ctx.project, set, String((item.record.pending_options as JsonObject).path)));
@@ -324,14 +248,14 @@ export function checkChoices(ctx: Ctx, windProducer?: PhysicsOnlyClips): void {
       ctx.warnings.push({ code: 'INTERVIEW_REASK_PENDING', path,
         message: `${path}: re-ask pending over a decided answer for ${item.id}; ask the owner in chat (optionally showing images with rig-create job open --question ${item.id}) and relay the pick with rig-create interview-answer ${item.id} --owner-chat` });
     }
-    const answers: { answer: JsonObject; path: string; current: boolean }[] = objects(item.record.history).map((answer,i) => ({ answer, path: `${item.path}.history[${i}]`, current: false }));
+    const answers: { answer: JsonObject; path: string; current: boolean }[] = objects(item.record.history).map((answer, i) => ({ answer, path: `${item.path}.history[${i}]`, current: false }));
     if (item.state.state === 'user' || item.state.state === 'delegated') answers.push({ answer: item.state.answer, path: item.path, current: true });
-    else if (isObject(item.raw) && 'owner_delegated' in item.raw) {
+    else if (isObject(item.raw) && Object.hasOwn(item.raw, 'owner_delegated')) {
       ctx.refusals.push(finding(new ChoiceError('INTERVIEW_CHOICE_INVALID', 'owner_delegated requires a post_composition choice'), item.path));
     }
     let picked: JsonObject | undefined;
     for (const { answer, path, current } of answers) {
-      if (answer.choice === undefined && 'owner_delegated' in answer) {
+      if (answer.choice === undefined && Object.hasOwn(answer, 'owner_delegated')) {
         ctx.refusals.push(finding(new ChoiceError('INTERVIEW_CHOICE_INVALID', 'owner_delegated requires a post_composition choice'), path));
         continue;
       }

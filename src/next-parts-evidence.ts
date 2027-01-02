@@ -12,7 +12,7 @@ import { collectReopens, liveSignoff } from './reopen.ts';
 import { selectSignoffTarget } from './signoff-target.ts';
 import { currentPartsStructureBinding } from './signoff.ts';
 import type { Json, JsonObject } from './templates.ts';
-import type { NextMove } from './next.ts';
+import type { NextMove } from './next-report.ts';
 import { candidateAdvance } from './next-advance.ts';
 import { resolveDiffComponentsMove, resolveDiffClassesCommand } from './next-draft-diff.ts';
 import { evidencePathState, partsCheckPaths, partsEvidencePaths, retouchPathExists, usableEvidenceDirectory } from './next-parts-evidence-paths.ts';

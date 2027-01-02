@@ -8,7 +8,7 @@ import { authoredLayersSource, DERIVED_LAYERS_SOURCE_MISMATCH, layersExportSourc
 import { isScratchBindingPath } from './scratch-bindings.ts';
 import { compareVersions, exactVersion } from './package-upgrades.ts';
 import type { JsonObject } from './templates.ts';
-import type { NextMove } from './next.ts';
+import type { NextMove } from './next-report.ts';
 
 function layersBindingCommand(dir: string, folder: string, source: string): string {
   return `rig-create derived add ${shellWord(dir)} --source ${source} --file ${shellWord(folder)}`;

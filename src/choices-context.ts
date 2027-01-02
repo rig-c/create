@@ -1,14 +1,11 @@
 import { SceneError, committedScene, currentScene, sceneCurrentAt, sceneReference } from './scene.ts';
 import { humanReviewVerdicts } from './review.ts';
 import { intakeContext } from './intake.ts';
-import { hasKeyedCamera } from './camera-choice.ts';
 import { readFileSync } from './check-reads.ts';
 import { isAbsolute } from 'node:path';
 import { isDeepStrictEqual as equal } from 'node:util';
 import { asArray, collectItems, collectSignoffs, isObject } from './check.ts';
-import { adoptedRigInventoryProblem, builtFromNameAllowed, currentOutputSupersedesSignoff, currentRigFileBinding, isRunRecordFile, outputSetHash } from './current.ts';
-import { ComposeValueError, readComposeValue, type ComposeValueSpec } from './compose-value.ts';
-import { DirectionError, directionJson } from './direction.ts';
+import { adoptedRigInventoryProblem, builtFromNameAllowed, currentOutputSupersedesSignoff, isRunRecordFile, outputSetHash } from './current.ts';
 import { draftFileUnavailable } from './drafts.ts';
 import { ownerChatAuthorityFinding } from './owner-chat.ts';
 import { Refusal } from './refusal.ts';
@@ -22,10 +19,11 @@ import { afterWriteTime } from './write-time.ts';
 import { SCENE_CONTEXT_SINCE, INTERVIEW_PAINTING_FIRST_SINCE, sha256, text, date, digest, objects, ChoiceError, fail, literalFile, optionFile } from './choices-files.ts';
 import { contextFiles, readBoundFile } from './choices-context-evidence.ts';
 import { matchContext } from './choices-context-match.ts';
-import { compositionModelIdleDuration, compositionOptionLabel } from './choices-composition-display.ts';
 import { validateSealedAdoptedRig, validateSealedParts, validateSealedRig } from './choices-sealed-context.ts';
 import { configFromRigRun } from './choices-rig-producer-context.ts';
 
+import { formatCompositionOptionText } from './choices-context-display.ts';
+export { declaredCompositionDuration } from './choices-context-display.ts';
 export { compositionModelIdleDuration, compositionOptionLabel } from './choices-composition-display.ts';
 
 function latestCurrentRigSignoff(project: JsonObject, reopens: Reopen[], at: number) {
@@ -130,7 +128,7 @@ function currentPartsOptionContext(project: JsonObject, at: number, dir?: string
 function numberedPartsOptionContext(project: JsonObject, at: number): JsonObject {
   const approval = latestPartsApproval(project, at);
   const draft = objects(project.drafts).find(d => d.id === approval?.draft_id);
-  if (!approval || !draft || date(draft.at) > at || !isObject(approval.evidence) || !isObject(approval.structure) || !isObject(draft.parts)) fail('INTERVIEW_OPTIONS_STALE', 'review and retain parts/structure before drafting rigging options');
+  if (!approval || !draft || !Number.isFinite(date(draft.at)) || date(draft.at) > at || !isObject(approval.evidence) || !isObject(approval.structure) || !isObject(draft.parts)) fail('INTERVIEW_OPTIONS_STALE', 'review and retain parts/structure before drafting rigging options');
   return { kind: 'parts', accepted_parts: partsApprovalIdentity(approval)!, structure: approval.structure, draft_id: draft.id as Json, parts: draft.parts };
 }
 
@@ -190,47 +188,11 @@ function verifyBinding(dir: string, binding: Json, fresh: boolean, rigKind?: 'cu
   }
 }
 
-export function declaredCompositionDuration(value: ComposeValueSpec): number | undefined {
-  return value.idle?.duration ?? value.end;
-}
-
 /** Present a pending composition option without changing the retained set or the choice snapshot. */
 export function compositionOptionText(dir: string, project: JsonObject, option: JsonObject): {
   label: string; effect: string; reason?: string;
 } {
-  const label = String(option.label);
-  const authored = { label, effect: String(option.effect), ...(text(option.reason) ? { reason: option.reason } : {}) };
-  const fragment = option.fragment;
-  if (option.kind !== 'value' || !isObject(fragment) || !isObject(fragment.compose)) return authored;
-  const path = `options[${String(option.id)}].fragment.compose`;
-  try {
-    const value = readComposeValue(fragment.compose, path);
-    let keyed = false;
-    let duration: Json | undefined;
-    if (value.camera_scene) {
-      const bytes = verifyBinding(dir, value.camera_scene, true);
-      if (!bytes) return authored;
-      const scene = directionJson(bytes, String(value.camera_scene.path));
-      if (scene.spec !== 'spine-parts-scene/1' || !hasKeyedCamera(scene)) return authored;
-      const idle = isObject(scene.animations) ? scene.animations.idle : undefined;
-      duration = isObject(idle) ? idle.duration : undefined;
-      keyed = true;
-    } else {
-      duration = declaredCompositionDuration(value);
-      if (duration === undefined) {
-        const model = currentRigFileBinding(project, 'check/build/skeleton.model.json');
-        if (model) {
-          const bytes = verifyBinding(dir, model, true);
-          if (bytes) duration = compositionModelIdleDuration(directionJson(bytes, model.path));
-        }
-      }
-    }
-    if (typeof duration !== 'number' || !Number.isFinite(duration) || duration <= 0) return authored;
-    return { ...authored, label: compositionOptionLabel(project, label, keyed, duration) };
-  } catch (error) {
-    if (error instanceof ChoiceError || error instanceof ComposeValueError || error instanceof DirectionError) return authored;
-    throw error;
-  }
+  return formatCompositionOptionText(dir, project, option, (d, binding, fresh) => verifyBinding(d, binding, fresh));
 }
 
 function retainedPostOptionSet(dir: string, project: JsonObject, set: JsonObject): boolean {
@@ -268,7 +230,14 @@ export function validateContext(dir: string, project: JsonObject, set: JsonObjec
     // Inputs are append-only and older declarations need not carry their own clock.
     // A later additional input must not rewrite which immutable input an earlier person saw.
     const declared = objects(project.inputs);
-    if (!Array.isArray(set.context.files) || !set.context.files.length || set.context.files.some(f => !isObject(f) || !declared.some(d => d.path === f.path && d.sha256 === f.sha256 && (d.at === undefined || date(d.at) <= drafted)))) fail('INTERVIEW_OPTIONS_STALE','shown source identity is no longer declared; restore the original inputs');
+    if (!Array.isArray(set.context.files) || !set.context.files.length) fail('INTERVIEW_OPTIONS_STALE', 'shown source identity is no longer declared; restore the original inputs');
+    for (let i = 0; i < set.context.files.length; i++) {
+      if (!Object.hasOwn(set.context.files, i)) fail('INTERVIEW_OPTIONS_STALE', 'shown source identity is no longer declared; restore the original inputs');
+      const f = set.context.files[i];
+      if (!isObject(f) || !declared.some(d => d.path === f.path && d.sha256 === f.sha256 && (d.at === undefined || date(d.at) <= drafted))) {
+        fail('INTERVIEW_OPTIONS_STALE', 'shown source identity is no longer declared; restore the original inputs');
+      }
+    }
   } else {
     matchContext(set, drafted, at, {
       expectedAt(time, legacyScene) {
@@ -299,7 +268,7 @@ export function postOptionRigWasReplaced(dir: string, project: JsonObject, set: 
   if (set.stage !== 'post-interview' || !isObject(shown)
     || (live.kind !== 'current-rig' && live.kind !== 'adopted-rig')) return false;
   if (shown.kind === 'current-rig' || shown.kind === 'adopted-rig') {
-    return isObject(shown.target) && shown.target.subject === 'current.rig' && !equal(shown.target, live.target);
+    return !isObject(shown.target) || shown.target.subject !== 'current.rig' || !equal(shown.target, live.target);
   }
   let version = shown.kind === 'rig' ? shown.rig_version : undefined;
   if (shown.kind === 'scene' && isObject(shown.scene)) {
@@ -312,7 +281,10 @@ export function postOptionRigWasReplaced(dir: string, project: JsonObject, set: 
   }
   if (typeof version !== 'number' || !isObject(project.current) || !isObject(project.current.rig)) return false;
   const rig = project.current.rig;
-  return isObject(rig.adopted) ? rig.adopted.version !== version : date(rig.at) > date(set.drafted_at);
+  if (isObject(rig.adopted)) return rig.adopted.version !== version;
+  const rigAt = date(rig.at);
+  const draftedAt = date(set.drafted_at);
+  return !Number.isFinite(rigAt) || !Number.isFinite(draftedAt) || rigAt > draftedAt;
 }
 
 /** Resolved answers seal the shown evidence independently of mutable producer files. */

@@ -6,7 +6,7 @@ import { readFileSync, withExternalCheckRead } from './check-reads.ts';
 import { asArray, isObject } from './check.ts';
 import { literalFile } from './choices.ts';
 import { partsAssemblyManifest, sha256 } from './current.ts';
-import type { NextMove } from './next.ts';
+import type { NextMove } from './next-report.ts';
 import { loadPartsSource, locateParts } from './parts-sections.ts';
 import type { Json, JsonObject } from './templates.ts';
 import { type ShellWord, DEFAULT_RIG_CONFIG, RIG_ROOT, RIG_STAGE, currentOutputMove, within } from './next-stale-output.ts';

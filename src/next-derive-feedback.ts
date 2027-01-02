@@ -7,7 +7,7 @@ import { assertPartsActSource } from './parts-act.ts';
 import { Refusal } from './refusal.ts';
 import { liveSignoff } from './reopen.ts';
 import { missingDirectionStepApprovals } from './direction.ts';
-import type { NextReport } from './next.ts';
+import type { NextReport } from './next-report.ts';
 import { OWNER_CHAT_COMMAND_FLAGS, partsDraftEvidenceMoves } from './next-layers-parts.ts';
 import { interviewQuestionMoves, runnableNextMoves } from './next-derive-questions.ts';
 import type { DerivationContext, StageWork } from './next-derive-context.ts';

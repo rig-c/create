@@ -41,7 +41,7 @@ export function withStandingReviewComments(dir: string, report: NextReport): Nex
           : 'Or close the Review job, which removes the binding.' },
     ];
     return {
-      ...report, awaits: [...report.awaits, field], moves: [...resolving, ...report.moves],
+      ...report, awaits: [...new Set([...report.awaits, field])], moves: [...resolving, ...report.moves],
       warnings: [...(report.warnings ?? []), unavailable.finding],
     };
   }
@@ -51,7 +51,7 @@ export function withStandingReviewComments(dir: string, report: NextReport): Nex
     const close: NextMove = { role: 'agent', field, awaits: field, command: `rig-create job close ${shellWord(dir)}`,
       act: "Close the Review job: it ends the review job, and the acceptance's direction publication citation stays valid without it." };
     const at = report.moves.findIndex(isHandoff);
-    report = { ...report, awaits: [...report.awaits, field], moves: [...report.moves.slice(0, at), close, ...report.moves.slice(at)] };
+    report = { ...report, awaits: [...new Set([...report.awaits, field])], moves: [...report.moves.slice(0, at), close, ...report.moves.slice(at)] };
   }
   const fields: string[] = [];
   let hasPendingOutputIngest = false;
@@ -71,11 +71,11 @@ export function withStandingReviewComments(dir: string, report: NextReport): Nex
   });
   if (moves.length === 0) return report;
   const withIngest = [...moves, ...report.moves];
-  if (!hasPendingOutputIngest) return { ...report, awaits: [...report.awaits, ...fields], moves: withIngest };
+  if (!hasPendingOutputIngest) return { ...report, awaits: [...new Set([...report.awaits, ...fields])], moves: withIngest };
   // Remove a refused acceptance only when an existing ingestion command can resolve it.
   const available = withIngest.filter(move => !move.command?.startsWith('rig-create advance accepted '));
   const removed = withIngest.filter(move => !available.includes(move));
-  const awaits = [...report.awaits, ...fields].filter(field =>
+  const awaits = [...new Set([...report.awaits, ...fields])].filter(field =>
     !removed.some(move => move.awaits === field) || available.some(move => move.awaits === field));
   return { ...report, awaits, moves: available };
 }

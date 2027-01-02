@@ -2,7 +2,7 @@
 
 import { asArray, isObject, type Finding } from './check.ts';
 import { CURRENT_KINDS, outputRoot, supersededByPartsReplacement, type CurrentKind } from './current.ts';
-import type { NextMove, NextReport } from './next.ts';
+import type { NextMove, NextReport } from './next-report.ts';
 import type { JsonObject } from './templates.ts';
 import { type ShellWord, RIG_PARTS, currentOutputMove, adoptedOutputPath } from './next-stale-output.ts';
 import { recordConfig } from './next-stale-receipts.ts';

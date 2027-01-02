@@ -22,6 +22,7 @@
 import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 /** The job's private sibling inside a project root (src/job-outbox.ts). */
 export const JOB_PRIVATE_DIRECTORY = '.rig-create-review';
@@ -59,11 +60,14 @@ export function projectRelative(roots: readonly string[], absolute: string): str
 
 function note(path: fs.PathLike | number): void {
   if (session === null || typeof path === 'number') return;
-  const absolute = resolve(path instanceof URL ? path.pathname : String(path));
+  const absolute = resolve(path instanceof URL ? fileURLToPath(path) : String(path));
   const rel = projectRelative(session.roots, absolute);
   if (rel === null || session.files.has(rel)) return;
   let file = false;
-  try { file = fs.statSync(absolute).isFile(); } catch { return; }
+  try {
+    const entry = fs.lstatSync(absolute);
+    file = entry.isFile() && !entry.isSymbolicLink();
+  } catch { return; }
   if (file) session.files.set(rel, createHash('sha256').update(fs.readFileSync(absolute)).digest('hex'));
 }
 

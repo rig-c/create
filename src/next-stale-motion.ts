@@ -14,7 +14,7 @@ import {
 } from './current.ts';
 import { motionLoopSeamFindings, readMotionLoopSeamPolicy } from './motion-loop-seam.ts';
 import { compareMotionPlanFacts, motionPlanFactsAt } from './motion-plan.ts';
-import type { NextMove } from './next.ts';
+import type { NextMove } from './next-report.ts';
 import { RunRecordError, validateRunRecord } from './run-record.ts';
 import type { Json, JsonObject } from './templates.ts';
 import {

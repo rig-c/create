@@ -45,7 +45,7 @@ import {
 } from './stages.ts';
 import type { JsonObject } from './templates.ts';
 import { CURRENT_POST_QUESTION, isRetiredPostQuestion } from './waypoints.ts';
-import type { NextMove, NextRefusal, NextReport } from './next.ts';
+import type { NextMove, NextRefusal, NextReport } from './next-report.ts';
 import { optionCommand } from './next-layers-parts.ts';
 import { postCompositionOtherFollowUp } from './next-derive-questions.ts';
 import { stepPlanQuestions, interviewPlanMoves } from './next-derive-plans.ts';
@@ -54,7 +54,7 @@ export const POST_CONTEXT_REMEDY_SOURCE = ' (from rig-create next)';
 
 export function deriveContext(dir: string, project: JsonObject, report: CheckReport, now: number,
   steps: JsonObject[], currentPath: boolean, allItems: Item[], compositionReady: boolean,
-  NEXT_SCHEMA: NextReport['schema'], remedyForFinding: typeof import('./next.ts').remedyForFinding) {
+  NEXT_SCHEMA: NextReport['schema'], remedyForFinding: (code: string, message: string) => string) {
   const stage = String(project.stage ?? '');
   const rawEffectiveStage = String(report.effective_stage ?? stage);
   // Numbered records still supply review history and adoption inputs.

@@ -3,7 +3,12 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, readlinkSync, realpathSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { checkProject } from '../src/check.ts';
-import { nextCommand, nextProject } from '../src/next.ts';
+import { checkRecordValues } from '../src/check-project-record.ts';
+import { ownerChatFinding } from '../src/owner-chat.ts';
+import { isDiscardReceipt } from '../src/review-act.ts';
+import { nextCommand, nextProject, remedyForFinding } from '../src/next.ts';
+import { withRunnableNextCommands } from '../src/next-format.ts';
+import type { NextReport } from '../src/next-report.ts';
 import { jobPrivateRoot, writePrivateJson } from '../src/job-outbox.ts';
 import type { JsonObject } from '../src/templates.ts';
 import { tempDir } from './helpers.ts';
@@ -147,4 +152,83 @@ test('check and next detect a source whose bytes no longer match the stored bind
   expect(check(dir).refusals).toContainEqual(changed);
   expect(nextProject(dir, now).refusals).toContainEqual(changed);
   expect(readFileSync(file, 'utf8')).toBe('replaced');
+});
+
+test('checkRecordValues matches owner-chat exemptions structurally rather than by literal key name', () => {
+  const refusals: { code: string; path: string; message: string }[] = [];
+  const spoofed: JsonObject = {
+    'amendments[0]': { source: 'owner chat, relayed', by: 'agent', owner_words: '' },
+    'signoffs[0]': { evidence: { from: 'picks', source: 'owner chat, relayed', by: 'agent' } },
+  };
+  checkRecordValues(spoofed, refusals, isDiscardReceipt, ownerChatFinding);
+  expect(refusals.some(r => r.path === 'project.json.amendments[0]')).toBe(true);
+  expect(refusals.some(r => r.path === 'project.json.signoffs[0].evidence')).toBe(true);
+});
+
+test('check rejects circular, accessor, and sparse candidates without crashing or invoking getters', () => {
+  const { dir } = project();
+  const circular = { ...record } as JsonObject;
+  circular.self = circular;
+  expect(check(dir, circular).refusals).toContainEqual(invalid);
+
+  let getterCalls = 0;
+  const withGetter = { ...record } as JsonObject;
+  Object.defineProperty(withGetter, 'trap', {
+    enumerable: true,
+    get() {
+      getterCalls++;
+      return 'should-not-run';
+    },
+  });
+  expect(check(dir, withGetter).refusals).toContainEqual(invalid);
+  expect(getterCalls).toBe(0);
+
+  const sparse = new Array(2);
+  sparse[0] = 1;
+  expect(check(dir, { ...record, numeric_metadata: sparse as unknown as JsonObject['numeric_metadata'] }).refusals).toContainEqual(invalid);
+});
+
+test('check with recordReads does not hash a symlinked project.json target', () => {
+  const dir = tempDir();
+  const targetDir = tempDir();
+  const target = join(targetDir, 'outside.json');
+  writeFileSync(target, JSON.stringify(record));
+  symlinkSync(target, join(dir, 'project.json'));
+  const report = checkProject(dir, undefined, { now, readOnly: true, recordReads: true });
+  expect(report.refusals).toContainEqual(invalid);
+  expect(report.reads ?? []).toEqual([]);
+});
+
+test('remedyForFinding preserves escaped pipes and prefers live 3-column catalogue rows', () => {
+  expect(remedyForFinding('DIFF_MAP_MISSING', 'fallback')).toContain('diff-classes --diff-report');
+  expect(remedyForFinding('DIFF_MAP_MISSING', 'fallback')).toContain('--triage-file <file>');
+  expect(remedyForFinding('DIRECTION_FEEDBACK_LEAVE_INVALID', 'fallback')).toContain('open verdict');
+  const staleRemedy = remedyForFinding('OUTPUT_STALE', 'fallback');
+  expect(staleRemedy.length).toBeGreaterThan(0);
+  expect(staleRemedy).not.toBe('fallback');
+  expect(remedyForFinding('OUTPUT_STALE', 'fallback')).toContain('record <kind>');
+});
+
+test('withRunnableNextCommands is idempotent when called twice', () => {
+  const report: NextReport = {
+    schema: 'rig-create/next@1',
+    project_id: 'synthetic',
+    stage: 'parts',
+    effective_stage: 'parts',
+    accepted: false,
+    awaits: ['painting'],
+    refusals: [],
+    moves: [{
+      role: 'agent',
+      field: 'painting',
+      awaits: 'painting',
+      command: 'rig-create next',
+      act: 'check next',
+    }],
+  };
+  const render = (cmd: string) => `wrapped:${cmd}`;
+  const once = withRunnableNextCommands(report, render) as NextReport;
+  const twice = withRunnableNextCommands(once, render) as NextReport;
+  expect(once.moves[0]?.runnable_command).toBe('wrapped:rig-create next');
+  expect(twice.moves[0]?.runnable_command).toBe('wrapped:rig-create next');
 });

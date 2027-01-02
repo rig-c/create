@@ -35,7 +35,7 @@ export function withPartsMembership(state: NextProjectState, result: NextReport,
       const stagedRecord = stagedMembership && move.command.startsWith('rig-create record rig ')
         && move.command.includes(` --from ${stagedRig} `);
       const target = partsMembership && /^rig-create advance (\S+) /.exec(move.command)?.[1];
-      const forward = isProjectStage(target) && STAGE_VALUES.indexOf(target) > STAGE_VALUES.indexOf(projectStage);
+      const forward = target !== PAUSED_STAGE && isProjectStage(target) && STAGE_VALUES.indexOf(target) > STAGE_VALUES.indexOf(projectStage);
       if (!stagedRecord && !forward) return true;
       removed.add(move.awaits);
       return false;

@@ -67,9 +67,10 @@ export function checkConstraints(set: JsonObject, choice: JsonObject, fragments:
     const tuple = names.map(name => {
       const fragment = fragments.get(name);
       if (fragment === undefined) return undefined; // Check every landed contribution even while another is pending.
-      const ask = asks.find(a => a.id === name) as JsonObject;
-      const pick = picks.find(p => p.ask === name) as JsonObject;
-      const option = objects(ask.options).find(o => o.id === pick.option_id) as JsonObject;
+      const ask = asks.find(a => a.id === name);
+      const pick = picks.find(p => p.ask === name);
+      const option = ask && pick ? objects(ask.options).find(o => o.id === pick.option_id) : undefined;
+      if (!ask || !pick || !option) return fail('INTERVIEW_CHOICE_CONSTRAINT', `ask ${name}: missing ask, pick, or option binding`);
       if (option.kind === 'value') return option.id;
       const options = objects(ask.options).filter(o => o.kind === 'value');
       const matchesFor = (value: Json | undefined): JsonObject[] => {

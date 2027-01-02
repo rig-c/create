@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from './check-reads.ts';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
-import { isObject } from './check.ts';
+import { isObject } from './check-context.ts';
 import { DIFF_MAP_MAX_FLOOR_PX, DIFF_MAP_MAX_THRESHOLD, diffReportBytes, diffStackCandidates, reportShape } from './diff-map.ts';
 import { shellWord } from './job-acts.ts';
 import type { Json, JsonObject } from './templates.ts';

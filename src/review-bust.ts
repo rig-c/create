@@ -5,7 +5,7 @@ import { shellWord } from './job-acts.ts';
 import { jobHash } from './job-outbox.ts';
 import { isPublicationPath, partsEnumerator, publicationFile, publicationFilePath, publishedSourcePainting } from './job-publication.ts';
 import { Refusal, refuse } from './refusal.ts';
-import { asArray, isObject } from './check.ts';
+import { asArray, isObject } from './check-context.ts';
 import { currentFileBinding, currentRigConfigBinding, currentRigRun } from './current.ts';
 import { partsReplacementApi } from './record-replacement.ts';
 import type { JsonObject } from './templates.ts';

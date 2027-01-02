@@ -1,5 +1,5 @@
 import { isDeepStrictEqual as equal } from 'node:util';
-import { asArray, isObject, type Finding } from './check.ts';
+import { asArray, isObject, type Finding } from './check-context.ts';
 import { shellWord } from './job-acts.ts';
 import { readStandingReviewComments, standingReadEnforced } from './check-review-comments.ts';
 import { readWriterBinding } from './job-outbox.ts';

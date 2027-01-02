@@ -1,6 +1,6 @@
 import { collectionInitCommand } from './collection.ts';
 import { describeInit, initProject } from './init.ts';
-import type { CommandResult } from './interview.ts';
+import type { CommandResult } from './command-result.ts';
 import { parseOwnerLanguage } from './owner-language.ts';
 import { refuse, USAGE_EXIT } from './refusal.ts';
 

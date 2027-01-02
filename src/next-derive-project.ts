@@ -1,14 +1,8 @@
 import { isPublishAdvanceStage } from './job-advance.ts';
 import { riggingDraftPartsChange } from './job-publication.ts';
-import {
-  activeCurrentSignoffTargetPath,
-  asArray,
-  isObject,
-  type loadCollection,
-  type CheckReport,
-  type Finding,
-  type Item,
-} from './check.ts';
+import { asArray, isObject, type CheckReport, type Finding, type Item } from './check-context.ts';
+import type { loadCollection } from './check-interview.ts';
+import { activeCurrentSignoffTargetPath } from './check-stage-plan.ts';
 import { collectAmendments } from './amend.ts';
 import { partsStructureSnapshot } from './job-acts.ts';
 import { canonicalProjectStage, currentStepPlan, PLAN_STEPS, PAUSED_STAGE } from './stages.ts';

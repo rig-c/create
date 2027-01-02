@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import type { Finding } from './check.ts';
+import type { Finding } from './check-context.ts';
 import { ensureJobPrivateIgnores, JOB_BINDING_FILE, writePrivateJson, type CurrentPublicationOutput, type WriterBinding } from './job-outbox.ts';
 import { CURRENT_LIVE_MANIFEST } from './job-publication.ts';
 import { projectStepDirtyPaths, trackedProjectStepPaths } from './project-step-commit.ts';

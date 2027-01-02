@@ -14,7 +14,8 @@
  * cited `canvas`, binds timing to the source idle period and checks the take
  * against the scene and composed output. Parts checks repeated track periods.
  */
-import { asArray, isObject, itemFor, type Ctx, type Finding } from './check.ts';
+import { asArray, isObject, type Ctx, type Finding } from './check-context.ts';
+import { itemFor } from './check-interview.ts';
 import { closed, objects } from './direction.ts';
 import { sceneBinding } from './scene.ts';
 import type { Json, JsonObject } from './templates.ts';

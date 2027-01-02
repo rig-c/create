@@ -1,7 +1,8 @@
 import { LAST_NUMBERED_CREATE_RELEASE } from './numbered-retirement.ts';
 import { existsSync } from './check-reads.ts';
 import { join, posix, resolve } from 'node:path';
-import { asArray, collectSignoffs, isObject, type Finding } from './check.ts';
+import { asArray, isObject, type Finding } from './check-context.ts';
+import { collectSignoffs } from './check-signoffs.ts';
 import { DIFF_MAP_AGENT_SINCE, diffStackCandidates, resolveDiffMapPartsFile, validateDiffMapRecord } from './diff-map.ts';
 import { partsStructureSnapshot, shellWord } from './job-acts.ts';
 import { CURRENT_PARTS_CHECK_ROOT, isPartsCheckMove, newPartsCheckDestination, PARTS_CHECK_FILE, partsCheckFindings, partsCheckRecord, readPartsCheckBytes, recordedPartsCheck } from './parts-check.ts';

@@ -1,4 +1,5 @@
-import { asArray, collectItems, isObject, loadCollection } from './check.ts';
+import { asArray, isObject } from './check-context.ts';
+import { collectItems, loadCollection } from './check-interview.ts';
 import { jobHash } from './job-outbox.ts';
 import { decodeReviewAct, reviewActFindings } from './review-act.ts';
 import { collectReopens, liveSignoff } from './reopen.ts';

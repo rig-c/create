@@ -12,7 +12,8 @@ import {
 } from './choices.ts';
 import { CURRENT_DIRECTION_PATH } from './current-direction.ts';
 import { optionPublicationStage } from './job-publication.ts';
-import { asArray, collectItems, isObject, loadCollection, type Item } from './check.ts';
+import { asArray, isObject, type Item } from './check-context.ts';
+import { collectItems, loadCollection } from './check-interview.ts';
 import { shellWord } from './shell-word.ts';
 import { stageIndex } from './stages.ts';
 import type { JsonObject } from './templates.ts';

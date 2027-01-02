@@ -5,7 +5,8 @@ import { ADOPTED_COMPOSE_BUILD, adoptedComposeBuildMatches, stageAdoptedCompose 
 import { hasKeyedCamera, validateCameraOptions } from './camera-choice.ts';
 import { readCandidateWindAttempt, retainWindRefusal } from './candidate-wind-refusal.ts';
 import { eligibleWindRefusalClips } from './compose-wind.ts';
-import { collectItems, isObject, loadCollection, type Item } from './check.ts';
+import { isObject, type Item } from './check-context.ts';
+import { collectItems, loadCollection } from './check-interview.ts';
 import { compositionModelIdleDuration, declaredCompositionDuration, optionFile, pendingInterviewOptions, validateContext, validateSet } from './choices.ts';
 import { COMPOSE_REFUSAL_PATH, composeStageFindings, idleSearchLimitReached, readComposeRefusal, type ComposeRefusal } from './compose-refusal.ts';
 import { composableOptions, readComposeValue } from './compose-value.ts';

@@ -1,7 +1,8 @@
 import { existsSync } from './check-reads.ts';
 import { join, resolve } from 'node:path';
 
-import { asArray, asString, isObject, itemFor, type Ctx } from './check.ts';
+import { asArray, asString, isObject, type Ctx } from './check-context.ts';
+import { itemFor } from './check-interview.ts';
 import { readObject } from './cg-gates.ts';
 import type { Json, JsonObject } from './templates.ts';
 

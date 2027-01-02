@@ -5,7 +5,7 @@ import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync } from '
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 
-import { asArray, isObject, type Ctx } from './check.ts';
+import { asArray, isObject, type Ctx } from './check-context.ts';
 import { literalFile } from './choices.ts';
 import { refuse } from './refusal.ts';
 import { rigVersionDateFinding } from './rig-version-date.ts';

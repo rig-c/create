@@ -1,4 +1,5 @@
-import { asArray, isDecision, isObject, type Ctx } from './check.ts';
+import { asArray, isObject, type Ctx } from './check-context.ts';
+import { isDecision } from './check-interview.ts';
 import { ASSEMBLE_VALUE_OPTIONS, assembleAnswer, checkAssembleAnswers, PROJECTION_ASKS_SINCE } from './assemble-answers.ts';
 import { approvalStageOfGuide, hasStageOrder } from './stages.ts';
 import { WAYPOINT_ASKS } from './waypoints.ts';

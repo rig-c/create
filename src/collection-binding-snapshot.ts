@@ -1,6 +1,6 @@
 import { lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
-import { PROJECT_SCHEMA } from './check.ts';
+import { PROJECT_SCHEMA } from './check-project-record.ts';
 import { isBindingPathString, isLiveMemberRoot, parseJsonObjectBytes, readExternalCollection, sha256Hex } from './collection-binding-files.ts';
 import { extractCollectionInterviewSnapshot, extractInheritedAnswers, hasMemberRegistration } from './collection-binding-interview.ts';
 import { COLLECTION_BINDING_SPEC, COLLECTION_SCHEMA } from './collection-binding-reader.ts';

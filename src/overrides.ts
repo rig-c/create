@@ -1,5 +1,6 @@
 /** Member-local departures bind the collection answer they departed from. */
-import { asArray, answered, classify, collectItems, collectionAnswer, collectionQuestion, isObject, type Finding } from './check.ts';
+import { asArray, isObject, type Finding } from './check-context.ts';
+import { answered, classify, collectItems, collectionAnswer, collectionQuestion } from './check-interview.ts';
 import type { JsonObject } from './templates.ts';
 
 export const OVERRIDDEN_ANSWERS_SINCE = '2026-11-06T00:00:00Z';

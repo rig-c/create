@@ -1,10 +1,9 @@
-import type { NextComment } from './comment-closures.ts';
-import type { AmendmentSummary } from './amend.ts';
+import type { NextComment } from './comment-closures-bindings.ts';
+import type { AmendmentSummary, ProvenanceSummary } from './check-summary-types.ts';
 import { readFileSync, type CheckRead } from './check-reads.ts';
-import type { LedgerSummary } from './fix-ledger.ts';
+import type { LedgerSummary } from './fix-ledger-check.ts';
 import type { InvariantsDocument } from './invariants.ts';
-import type { ProvenanceSummary } from './provenance.ts';
-import type { FeedbackSummary } from './feedback.ts';
+import type { FeedbackSummary } from './feedback-report.ts';
 import { stageIndex } from './stages.ts';
 import type { Json, JsonObject } from './templates.ts';
 

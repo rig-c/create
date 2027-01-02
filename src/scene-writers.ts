@@ -1,6 +1,6 @@
 /** Current-path scene spec writer and adopted-compose stager. */
 import { resolve } from 'node:path';
-import { isObject, type Finding } from './check.ts';
+import { isObject, type Finding } from './check-context.ts';
 import { ComposeValueError } from './compose-value.ts';
 import { FROM_COMPOSITION_USAGE, writeFromComposition } from './composition-writer.ts';
 import { CAMERA_SCENE_BINDING_SINCE, currentCameraBindingFinding, hasKeyedCamera } from './camera-choice.ts';
@@ -9,7 +9,7 @@ import { writeDirectionSpec } from './direction-spec-write.ts';
 import { closed, DirectionError, directionHash } from './direction.ts';
 import { checkPlateRegistrations } from './plate-receipt.ts';
 import { commitProjectStep } from './project-step-commit.ts';
-import type { CommandResult } from './interview.ts';
+import type { CommandResult } from './command-result.ts';
 import { refuseNumberedWriter } from './numbered-retirement.ts';
 import { refuse, USAGE_EXIT } from './refusal.ts';
 import { SCENE_CHOICE_MISMATCH, resolveAgentCitationSpec } from './scene-authority.ts';

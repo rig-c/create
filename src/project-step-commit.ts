@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { chmodSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { lstatSync, readFileSync } from './check-reads.ts';
-import { type Finding } from './check.ts';
+import type { Finding } from './check-context.ts';
 import { gitSpawnError, spawnGitSync } from './git-spawn.ts';
 import { gitIdentityArgs } from './init.ts';
 import { type CurrentPublicationOutput } from './job-outbox.ts';

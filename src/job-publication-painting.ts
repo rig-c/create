@@ -1,5 +1,5 @@
 import { pngDimensions } from './scene.ts';
-import { isObject } from './check.ts';
+import { isObject } from './check-context.ts';
 import { jobHash } from './job-outbox.ts';
 import { refuse } from './refusal.ts';
 import type { JsonObject } from './templates.ts';

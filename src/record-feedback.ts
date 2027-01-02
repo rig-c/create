@@ -1,4 +1,4 @@
-import { asArray, isObject, type CheckReport } from './check.ts';
+import { asArray, isObject, type CheckReport } from './check-context.ts';
 import {
   directionFeedbackLeaveDetails, directionFeedbackRefFinding, openDirectionFeedback, parseFeedbackPair,
   type DirectionFeedbackLeave,

@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { closeSync, fsyncSync, openSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { asArray, isObject } from './check.ts';
+import { asArray, isObject } from './check-context.ts';
 import { commentEntry, commentSource, type CommentOnlyAct } from './comment-record.ts';
 import { isOpenOutputCommentFinding, prepareCommentClosure } from './comment-closures.ts';
 import { assertNewReviewMeshCorrectionAllowed, stageReviewMeshDeltaCorrections } from './correction-writers.ts';

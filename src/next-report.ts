@@ -1,5 +1,5 @@
 import { type PhysicsOnlyClip } from './compose-wind.ts';
-import { type Finding } from './check.ts';
+import type { Finding } from './check-context.ts';
 import { type OpenDirectionComment } from './feedback.ts';
 import type { Json, JsonObject } from './templates.ts';
 import { type NextComment } from './comment-closures.ts';

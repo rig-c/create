@@ -3,7 +3,7 @@ import { existsSync, realpathSync } from 'node:fs';
 import { join, relative, resolve, sep } from 'node:path';
 import { gitSpawnError, spawnGitSync } from './git-spawn.ts';
 import { LEGACY_PUBLISH, stepScope } from './history-step-inference.ts';
-import type { CommandResult } from './interview.ts';
+import type { CommandResult } from './command-result.ts';
 import { acquireJobLock, tryJobDirectoryLock } from './job-outbox.ts';
 import { baselineCauseRemedy, baselineCommitMatches, commitProjectBaseline, describeGitFailure } from './project-step-commit.ts';
 import { findProjectRepo } from './project-step-commit-git.ts';

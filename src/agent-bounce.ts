@@ -1,4 +1,5 @@
-import { asArray, collectionQuestion, isObject, type Ctx } from './check.ts';
+import { asArray, isObject, type Ctx } from './check-context.ts';
+import { collectionQuestion } from './check-interview.ts';
 import { AGENT_BOUNCE_SINCE } from './stages.ts';
 import type { JsonObject } from './templates.ts';
 

@@ -1,6 +1,6 @@
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { readFileSync, realpathSync } from './check-reads.ts';
-import { asArray, isObject, type Finding } from './check.ts';
+import { asArray, isObject, type Finding } from './check-context.ts';
 import { refuse } from './refusal.ts';
 import { DRAFT_ID } from './draft-reuse.ts';
 import type { Json, JsonObject } from './templates.ts';

@@ -1,6 +1,6 @@
 import type { PartsFile } from '@rig-c/parts/src/parts.ts';
 import type { RequirementsFile } from '@rig-c/parts/src/requirements.ts';
-import { asArray, isObject } from './check.ts';
+import { asArray, isObject } from './check-context.ts';
 import type { NextMove } from './next-report.ts';
 import type { Json, JsonObject } from './templates.ts';
 

@@ -1,4 +1,4 @@
-import { isObject } from './check.ts';
+import { isObject } from './check-context.ts';
 import { readFileSync } from './check-reads.ts';
 import { literalFile } from './choices.ts';
 import { currentFileBinding, outputRoot, sha256, type CurrentKind } from './current.ts';

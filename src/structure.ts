@@ -1,7 +1,8 @@
 import { realpathSync } from './check-reads.ts';
 import { resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { asArray, collectSignoffs, isObject, type Finding } from './check.ts';
+import { asArray, isObject, type Finding } from './check-context.ts';
+import { collectSignoffs } from './check-signoffs.ts';
 import { currentFindings, currentHash, currentOutputSupersedesSignoff, currentShapeFindings, isRunRecordFile, sha256 } from './current.ts';
 import { draftFileUnavailable } from './drafts.ts';
 import { IGNORED_DIRS } from './init.ts';

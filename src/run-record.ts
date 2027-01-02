@@ -1,7 +1,7 @@
 /** Bind producer run records by raw SHA-256 and spec shape without re-running or recomputing producer measurements. */
 import { createHash } from 'node:crypto';
 import { readFileSync } from './check-reads.ts';
-import { asArray, isObject, type Finding } from './check.ts';
+import { asArray, isObject, type Finding } from './check-context.ts';
 import { literalFile } from './choices.ts';
 import { structurePathIsIgnored } from './structure.ts';
 import type { JsonObject } from './templates.ts';

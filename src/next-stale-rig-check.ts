@@ -4,7 +4,7 @@ import { basename, dirname, join, posix } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { REQUIREMENTS_SPEC } from '@rig-c/parts/src/requirements.ts';
 import { lstatSync, readFileSync, realpathSync } from './check-reads.ts';
-import { asArray, isObject } from './check.ts';
+import { asArray, isObject } from './check-context.ts';
 import { literalFile } from './choices.ts';
 import { currentHash, sha256 } from './current.ts';
 import type { NextMove } from './next-report.ts';

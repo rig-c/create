@@ -3,7 +3,8 @@ import { renameSync, rmSync, writeFileSync } from 'node:fs';
 import { readFileSync } from './check-reads.ts';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { isDeepStrictEqual as equal } from 'node:util';
-import { asArray, classify, isObject, type Finding, type Item } from './check.ts';
+import { asArray, isObject, type Finding, type Item } from './check-context.ts';
+import { classify } from './check-interview.ts';
 import { checkInterviewPickTime, choiceAdoption, literalFile, optionFile, selection, sha256, validateChoice, validateContext, validateSet } from './choices.ts';
 import { structurePathIsIgnored } from './structure.ts';
 import { readProject } from './feedback.ts';
@@ -12,14 +13,16 @@ import { toolSubject } from './history-subjects.ts';
 import { assertCleanProjectStep, commitToolWrite } from './project-step-commit.ts';
 import { Refusal, refuse } from './refusal.ts';
 import type { Json, JsonObject } from './templates.ts';
+import { parseStrictIsoClock } from './iso-clock.ts';
+import { decodeRecordObject, hasRoundedInteger } from './record-json.ts';
 import { eligibleBoundPaths } from './writer-commit-paths.ts';
 
 export const INTAKE_SPEC = 'rig-create/intake@1';
 export const PREFLIGHT_SPEC = 'rig-parts/head-crop-preflight/1';
 export const INTAKE_QUESTION = 'intake_suitability';
 export const INTAKE_NOTES = 'Colour-adjacent ground and ground enclosed between strands: known-not-predicted (two rounds of a model sweep on a pilot did not separate them). No threshold. Silhouette stepping, source-vs-final alpha classes, patchwork runs and versioned dark retention need post-assemble outputs and are excluded.';
-const text = (v: Json | undefined): v is string => typeof v === 'string' && v.trim() !== '';
-const clock = (v: Json | undefined): number => typeof v === 'string' ? Date.parse(v) : NaN;
+const text = (v: Json | undefined): v is string => typeof v === 'string' && v.trim() !== '' && !v.includes('\0') && !/[\uD800-\uDFFF]/u.test(v);
+const clock = (v: Json | undefined): number => parseStrictIsoClock(v);
 const count = (v: Json | undefined): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
 function invalid(why: string): never { throw Error(why); }
 
@@ -46,9 +49,11 @@ export function readIntakeReport(dir: string, binding: JsonObject): JsonObject {
   if (structurePathIsIgnored(dir, binding.path)) invalid('report must survive a clone; retain it outside ignored roots');
   const bytes = readFileSync(file);
   if (sha256(bytes) !== binding.sha256) invalid('report sha256 differs from retained bytes');
-  const raw: Json = JSON.parse(bytes.toString('utf8'));
-  if (!isObject(raw) || raw.spec !== PREFLIGHT_SPEC || raw.drawn_alpha_above !== 8 || raw.pixel_grid !== 'full-run') invalid('expected rig-parts/head-crop-preflight/1, native alpha > 8 on the full-run grid');
-  if (!Array.isArray(raw.head_box) || raw.head_box.length !== 4 || !raw.head_box.every(n => typeof n === 'number' && Number.isFinite(n)) || Number(raw.head_box[0]) >= Number(raw.head_box[2]) || Number(raw.head_box[1]) >= Number(raw.head_box[3])) invalid('invalid head_box');
+  const source = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
+  const raw = decodeRecordObject(bytes);
+  if (hasRoundedInteger(source)) invalid('report contains an integer literal that loses precision');
+  if (raw.spec !== PREFLIGHT_SPEC || raw.drawn_alpha_above !== 8 || raw.pixel_grid !== 'full-run') invalid('expected rig-parts/head-crop-preflight/1, native alpha > 8 on the full-run grid');
+  if (!Array.isArray(raw.head_box) || raw.head_box.length !== 4 || !Array.from(raw.head_box).every(n => typeof n === 'number' && Number.isFinite(n)) || Number(raw.head_box[0]) >= Number(raw.head_box[2]) || Number(raw.head_box[1]) >= Number(raw.head_box[3])) invalid('invalid head_box');
   for (const key of ['source_canvas', 'run_canvas']) {
     const canvas = raw[key];
     if (!isObject(canvas) || !count(canvas.w) || !count(canvas.h) || !canvas.w || !canvas.h) invalid(`invalid ${key}`);
@@ -61,7 +66,7 @@ export function readIntakeReport(dir: string, binding: JsonObject): JsonObject {
     tags.add(layer.tag);
     if ([layer.bottom_px, ...Object.values(layer.sides)].some(n => typeof n !== 'number' || n > Number(layer.drawn_px))) invalid('edge count exceeds drawn samples');
   }
-  for (const key of ['spec','head_box','source_canvas','run_canvas']) if (key in binding && !equal(binding[key], raw[key])) invalid(`report binding ${key} differs from producer bytes`);
+  for (const key of ['spec','head_box','source_canvas','run_canvas']) if (Object.hasOwn(binding, key) && !equal(binding[key], raw[key])) invalid(`report binding ${key} differs from producer bytes`);
   return raw;
 }
 export function intakeHit(report: JsonObject): boolean {
@@ -85,7 +90,7 @@ export function intakeWarnings(dir: string, project: JsonObject, refusals?: Find
       if (!isObject(entry) || !text(entry.id) || ids.has(entry.id) || !text(entry.by) || !Number.isFinite(clock(entry.at)) || !text(entry.parts_version) || !isObject(entry.report)) invalid('invalid report identity, clock, declared parts version or binding');
       if (entry.supersedes !== undefined && (!text(entry.supersedes) || !ids.has(entry.supersedes))) invalid('supersedes must name an earlier retained entry');
       ids.add(entry.id);
-      if (!['spec','head_box','source_canvas','run_canvas'].every(k => k in (entry.report as JsonObject))) invalid('report binding must retain spec, head_box and both canvases');
+      if (!['spec','head_box','source_canvas','run_canvas'].every(k => Object.hasOwn(entry.report as JsonObject, k))) invalid('report binding must retain spec, head_box and both canvases');
       const raw = readIntakeReport(dir, entry.report);
       if (!equal(entry.measurement,raw) || entry.prediction !== (intakeHit(raw) ? 'hit' : 'no-hit')) invalid('copied report fields or prediction differ from retained report');
       if (i === intake.reports.length-1) active = entry;
@@ -109,7 +114,7 @@ export function intakeWarnings(dir: string, project: JsonObject, refusals?: Find
         checkInterviewPickTime(item.raw, set, item.path, warnings, refusals);
         const chosen = selection(set,item.raw.choice as JsonObject);
         const context = set.context as JsonObject;
-        pending = !active || context.report_id !== active.id || chosen.pending.length > 0 || (chosen.autos.length > 0 && !(isObject(item.raw.agent_decision) && 'value' in item.raw.agent_decision));
+        pending = !active || context.report_id !== active.id || chosen.pending.length > 0 || (chosen.autos.length > 0 && !(isObject(item.raw.agent_decision) && Object.hasOwn(item.raw.agent_decision, 'value')));
       }
       if (!Array.isArray(item.record.history)) invalid('intake choice history must be an array');
       for (const [i, answer] of item.record.history.entries()) {
@@ -135,7 +140,8 @@ export function intakeReportCommand(args: string[], now: number): string {
     if (!['--id','--report','--sha256','--parts-version','--by','--supersedes'].includes(arg) || opts[arg] !== undefined || !args[i+1] || args[i+1]?.startsWith('--')) refuse('INTAKE_REPORT_INVALID',`intake.reports: invalid writer arguments; ${INTAKE_HELP}`);
     opts[arg] = args[++i] as string;
   }
-  if (positional.length > 1 || !['--id','--report','--sha256','--parts-version','--by'].every(k => opts[k]?.trim())) refuse('INTAKE_REPORT_INVALID',`intake.reports: missing writer arguments; ${INTAKE_HELP}`);
+  if (positional.length > 1 || !['--id','--report','--sha256','--parts-version','--by'].every(k => text(opts[k]))) refuse('INTAKE_REPORT_INVALID',`intake.reports: missing writer arguments; ${INTAKE_HELP}`);
+  if (opts['--supersedes'] !== undefined && !text(opts['--supersedes'])) refuse('INTAKE_REPORT_INVALID',`intake.reports: invalid --supersedes value; ${INTAKE_HELP}`);
   const dir = resolve(positional[0] ?? process.cwd());
   readProject(dir);
   const release = acquireBoundJobWrite(dir, undefined, true);

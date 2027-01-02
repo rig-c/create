@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { startJobHost, type JobHostOptions, type JobOwnerHost, type JobPublicationV3 } from '@rig-c/review/job-host';
-import { asArray, isObject } from './check.ts';
+import { asArray, isObject } from './check-context.ts';
 import { Refusal, refuse } from './refusal.ts';
 import { draftPackageIdentity, prepareCurrentManifest, prepareDraftManifest, prepareLiveManifest, readPublished, readRecordPublished, recordOptionSets } from './job-publication.ts';
 import { acknowledgePublication, failPublication, jobHash, pendingPublications, publicationVersionHash, readAcknowledgedPublication, reconcilePublication, isPublicationTime, isRecordResult, type AcknowledgedPartsDisplay, type CreateJobSelector, type PublicationResult, type JobIdentity, type PendingPublication, type PublicationSubject } from './job-outbox.ts';

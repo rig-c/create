@@ -1,5 +1,5 @@
 import { posix } from 'node:path';
-import { asArray, isObject, type Ctx, type Finding } from './check.ts';
+import { asArray, isObject, type Ctx, type Finding } from './check-context.ts';
 import { draftPartBinding } from './corrections.ts';
 import { declaredPartImages, exactEditedPartInputs, type PartImageIdentity } from './edited-part-inputs.ts';
 import { jobHash } from './job-outbox.ts';

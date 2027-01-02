@@ -1,5 +1,5 @@
 import { createRequire } from 'node:module';
-import type { Finding } from './check.ts';
+import type { Finding } from './check-context.ts';
 import { shellWord } from './job-acts.ts';
 import { refuse } from './refusal.ts';
 

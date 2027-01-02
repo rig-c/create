@@ -1,4 +1,4 @@
-import type { Finding } from './check.ts';
+import type { Finding } from './check-context.ts';
 
 const restoreProjectFiles = 'Copy the original outputs/ and any missing bound inputs from the source project to the same project-relative paths (node_modules/@rig-c/create/docs/PROJECT.md § Moving an accepted project).';
 

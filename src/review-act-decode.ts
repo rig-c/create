@@ -5,7 +5,7 @@ import {
 } from '@rig-c/review/job-host';
 import { jobHash } from './job-outbox.ts';
 import { DRAFT_ID } from './draft-reuse.ts';
-import { asArray } from './check.ts';
+import { asArray } from './check-context.ts';
 import { commentEntryFinding, type CommentOnlyAct } from './comment-record.ts';
 import { type Json, type JsonObject } from './templates.ts';
 import {

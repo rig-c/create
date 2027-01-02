@@ -1,5 +1,5 @@
 /** Human correction capture through Review's read-only feedback CLI. */
-import { isObject } from './check.ts';
+import { isObject } from './check-context.ts';
 import { collectCorrectionBoundPaths } from './correction-writers-files.ts';
 import { attachApply, captureArtifact, type FeedbackReader } from './correction-writers-feedback.ts';
 import { correctionOptions, correctionProject } from './correction-writers-input.ts';

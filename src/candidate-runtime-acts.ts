@@ -10,7 +10,7 @@ import { actionablePendingAct, ingestedSummary, pendingJobActs, readHostActsAndA
 import { privateJson } from './job-outbox.ts';
 import { refuse } from './refusal.ts';
 import { decodeReviewAct, fetchReviewAct, reviewActFindings, type ReviewActTransport } from './review-act.ts';
-import { isObject } from './check.ts';
+import { isObject } from './check-context.ts';
 import { isDeepStrictEqual as equal } from 'node:util';
 import type { JsonObject } from './templates.ts';
 

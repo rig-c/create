@@ -1,5 +1,5 @@
 import { isRiggingMotionAmendment, type Amendment } from './amend.ts';
-import { isObject, type Item } from './check.ts';
+import { isObject, type Item } from './check-context.ts';
 import { ChoiceError, currentRigOptionContext, hasPendingOther, optionFile, postOptionRigWasReplaced, sha256 } from './choices.ts';
 import { composeTilesIdle } from './compose-wind.ts';
 import { currentFileBinding, currentRigFileBinding, currentShapeFindings } from './current.ts';

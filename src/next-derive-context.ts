@@ -19,15 +19,8 @@ import {
 } from './current.ts';
 import { eligibleRigDraftModel } from './job-publication.ts';
 import { latestRigDraftVerdict } from './rig-draft-verdict.ts';
-import {
-  asArray,
-  isObject,
-  PLANNED_MOTION_RENDER_MISSING,
-  PLANNED_SEETHROUGH_LAYERS_MISSING,
-  type CheckReport,
-  type Finding,
-  type Item,
-} from './check.ts';
+import { asArray, isObject, type CheckReport, type Finding, type Item } from './check-context.ts';
+import { PLANNED_MOTION_RENDER_MISSING, PLANNED_SEETHROUGH_LAYERS_MISSING } from './check-planned-outputs.ts';
 import { INPUT_PAINTING_BORDER_TRANSPARENT } from './painting-opacity.ts';
 import { Refusal } from './refusal.ts';
 import { collectReopens, liveSignoff } from './reopen.ts';

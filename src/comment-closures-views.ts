@@ -1,6 +1,7 @@
 /** Project `comments[]` status views and option-set comment guidance. */
 import { isDeepStrictEqual as equal } from 'node:util';
-import { asArray, collectItems, isObject } from './check.ts';
+import { asArray, isObject } from './check-context.ts';
+import { collectItems } from './check-interview.ts';
 import { optionFile } from './choices.ts';
 import { requiresNoChangeOwnerReply } from './comment-closure-reply.ts';
 import {

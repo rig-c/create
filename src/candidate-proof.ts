@@ -1,6 +1,6 @@
 import { join, relative } from 'node:path';
 import type { CandidateBatchIdentity } from './candidate-storage.ts';
-import { isObject } from './check.ts';
+import { isObject } from './check-context.ts';
 import { lstatSync, realpathSync } from './check-reads.ts';
 import { sha256, treeFiles } from './current.ts';
 import { directionJson } from './direction.ts';

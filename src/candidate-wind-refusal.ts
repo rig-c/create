@@ -2,7 +2,7 @@ import { lstatSync, mkdirSync, mkdtempSync, linkSync, readFileSync, realpathSync
 import { dirname, join } from 'node:path';
 import { PAINTING_IN_RIG_FILE } from '@rig-c/parts/src/parts.ts';
 import { adoptedComposeBuildMatches } from './adopted-compose.ts';
-import { isObject } from './check.ts';
+import { isObject } from './check-context.ts';
 import { RETAINED_COMPOSE_REFUSAL_SUFFIX } from './compose-refusal.ts';
 import { currentFileBinding, currentRigFileBinding, outputRoot, sha256 } from './current.ts';
 import { COMPOSE_CHECK_PATH, COMPOSE_MODEL_PATH } from './direction-loop-seam.ts';

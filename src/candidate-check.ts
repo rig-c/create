@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { candidateBatchPaths, candidateOptionPaths, CANDIDATE_STORAGE_PATH, readCandidateBatchIdentity } from './candidate-storage.ts';
 import { invalidCandidate, readCandidateProof } from './candidate-proof.ts';
 import { composableOptions } from './compose-value.ts';
-import { isObject, type Ctx } from './check.ts';
+import { isObject, type Ctx } from './check-context.ts';
 import { optionFile } from './choices.ts';
 import { currentRigFileBinding } from './current.ts';
 import { Refusal } from './refusal.ts';

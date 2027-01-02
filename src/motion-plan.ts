@@ -1,4 +1,4 @@
-import { asArray, isObject, type Finding } from './check.ts';
+import { asArray, isObject, type Finding } from './check-context.ts';
 import { ChoiceError } from './choices.ts';
 import { readBoundFileBytes, sha256 } from './current.ts';
 import { sourceIdlePeriod } from './post-timing.ts';

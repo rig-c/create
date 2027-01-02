@@ -12,7 +12,8 @@
  * A value that is not an object is not read: free-text values predate this shape.
  */
 import { answerValueCandidates, pushDatedValueFindings } from './answer-value-candidates.ts';
-import { isObject, itemFor, type Ctx, type Finding } from './check.ts';
+import { isObject, type Ctx, type Finding } from './check-context.ts';
+import { itemFor } from './check-interview.ts';
 import { refuse } from './refusal.ts';
 import { STEP_PLAN_SOURCE } from './stages.ts';
 import type { Json, JsonObject } from './templates.ts';

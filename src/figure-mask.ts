@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from './check-reads.ts';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 
-import { asArray, asString, isObject, type Ctx } from './check.ts';
+import { asArray, asString, isObject, type Ctx } from './check-context.ts';
 import { readObject } from './cg-gates.ts';
 import { EXTERNAL_RECEIPT_SPEC, maskReceiptSpec, MASK_RECEIPT_SPECS, verifyMaskReceipt } from './plate-receipt.ts';
 import { checkReviewPackages, reviewConfigInputs } from './review-package.ts';

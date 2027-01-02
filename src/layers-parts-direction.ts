@@ -8,7 +8,8 @@ import { composeValueMismatch, CURRENT_DIRECTION_PATH, currentDirectionSource, r
 import { recordedComposePlacement } from './scene-stage-compose.ts';
 import { currentCompositionChoice, formatCompositionChoiceRef, refuseComposeChoiceMismatch } from './direction-compose.ts';
 import { join, posix } from 'node:path';
-import { collectItems, isObject, loadCollection } from './check.ts';
+import { isObject } from './check-context.ts';
+import { collectItems, loadCollection } from './check-interview.ts';
 import { shellWord } from './job-acts.ts';
 import type { JsonObject } from './templates.ts';
 import { currentCameraChoice } from './camera-choice.ts';

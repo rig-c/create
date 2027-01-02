@@ -1,7 +1,7 @@
 // Output locations, record commands and path handling shared by the recovery moves.
 
 import { posix } from 'node:path';
-import { isObject, type Finding } from './check.ts';
+import { isObject, type Finding } from './check-context.ts';
 import { CURRENT_DIRECTION_PATH } from './current-direction.ts';
 import { adoptedRigInventoryProblem, outputRoot, type CurrentKind } from './current.ts';
 import type { NextMove } from './next-report.ts';

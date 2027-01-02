@@ -10,7 +10,8 @@
 import { resolve } from 'node:path';
 
 import { checkCgGates, CG_DECLARATIONS, isCgBuild } from './cg-gates.ts';
-import { collectItems, loadCollection, type Ctx, type Finding } from './check.ts';
+import type { Ctx, Finding } from './check-context.ts';
+import { collectItems, loadCollection } from './check-interview.ts';
 import { checkSourceFigureMaskDeclaration } from './figure-mask.ts';
 import { PartsUnreadable, readPartsSections, type PartsSections } from './parts-sections.ts';
 import { checkProvenance, needsCitation } from './provenance.ts';

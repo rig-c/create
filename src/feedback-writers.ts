@@ -1,7 +1,7 @@
 import { resolve } from 'node:path';
 import { asArray, checkProject, PROJECT_SCHEMA } from './check.ts';
 import { FEEDBACK_WITHDRAWALS_FIELD, parseFeedbackPair, readProject } from './feedback.ts';
-import type { CommandResult } from './interview.ts';
+import type { CommandResult } from './command-result.ts';
 import { acquireBoundJobWrite } from './job-writer.ts';
 import { OWNER_CHAT_FLAGS, OWNER_CHAT_USAGE, readOwnerChat } from './owner-chat.ts';
 import { prepareOwnerChatCommit } from './owner-chat-commit.ts';

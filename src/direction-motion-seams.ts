@@ -1,4 +1,4 @@
-import { asArray, isObject } from './check.ts';
+import { asArray, isObject } from './check-context.ts';
 import { matchesPackedDuration } from './direction-clock.ts';
 import { COMPOSE_CHECK_PATH, COMPOSE_MODEL_PATH } from './direction-loop-seam.ts';
 import { closed, directionFail, directionHash, hex } from './direction.ts';

@@ -3,7 +3,7 @@
 import { join, posix } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { lstatSync, readFileSync, realpathSync, withExternalCheckRead } from './check-reads.ts';
-import { asArray, isObject } from './check.ts';
+import { asArray, isObject } from './check-context.ts';
 import { literalFile } from './choices.ts';
 import {
   RUN_RECORD_NAME,

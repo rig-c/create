@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { isAbsolute } from 'node:path';
 import type { JobHostOptions } from '@rig-c/review/job-host';
-import type { Finding } from './check.ts';
+import type { Finding } from './check-context.ts';
 import { realpathSync } from './check-reads.ts';
 import type { PendingJobAct } from './job-acts.ts';
 import { isPublicationTime, jobHash, readWriterBinding, type CurrentPublicationOutput, type JobIdentity } from './job-outbox.ts';

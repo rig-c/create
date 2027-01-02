@@ -1,4 +1,4 @@
-import type { Item } from './check.ts';
+import type { Item } from './check-context.ts';
 import type { JsonObject } from './templates.ts';
 import { SECTIONLESS_POST_ITEMS } from './waypoints.ts';
 

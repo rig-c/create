@@ -1,6 +1,6 @@
 import { dirname, posix } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { asArray, isObject } from './check.ts';
+import { asArray, isObject } from './check-context.ts';
 import { draftRigDirectory } from './draft-layout.ts';
 import { draftAmendmentTime } from './amend.ts';
 import { collectReopens, liveSignoff } from './reopen.ts';

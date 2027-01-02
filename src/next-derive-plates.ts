@@ -5,7 +5,7 @@ import type { Dirent } from 'node:fs';
 import { lstatSync, readdirSync, readFileSync, realpathSync } from './check-reads.ts';
 import { currentPartsManifestHash, partsReplacementChain, RUN_RECORD_NAME, sha256 } from './current.ts';
 import { join } from 'node:path';
-import { asArray, isObject, type Item } from './check.ts';
+import { asArray, isObject, type Item } from './check-context.ts';
 import { shellWord } from './job-acts.ts';
 import { matchesStageValues, STAGE_VALUES } from './stages.ts';
 import type { Json, JsonObject } from './templates.ts';

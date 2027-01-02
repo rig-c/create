@@ -1,5 +1,5 @@
 import { declaredPartImages } from './edited-part-inputs.ts';
-import { isObject, type Finding } from './check.ts';
+import { isObject, type Finding } from './check-context.ts';
 import { collectReopens, reopenTime } from './reopen.ts';
 import type { JsonObject } from './templates.ts';
 import { partNamePattern, hex, text, id, date, closed, CorrectionError, fail, correctionFile, correctionJson, draftRecord, bindings } from './corrections-identity.ts';

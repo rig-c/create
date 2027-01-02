@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
-import { asArray, isObject, type Finding } from './check.ts';
+import { asArray, isObject, type Finding } from './check-context.ts';
 import { jobHash } from './job-outbox.ts';
 import { Refusal, refuse } from './refusal.ts';
 import type { JsonObject } from './templates.ts';

@@ -1,5 +1,5 @@
 /** Resolve only the post approved in a sealed decision record, never a UI selector. */
-import { asArray, isObject } from './check.ts';
+import { asArray, isObject } from './check-context.ts';
 import { collectReopens, liveSignoff } from './reopen.ts';
 import { acceptedReviewVerdict } from './review.ts';
 import { refuse } from './refusal.ts';

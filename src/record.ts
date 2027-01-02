@@ -19,7 +19,7 @@ import { directionFeedbackRefFinding } from './feedback.ts';
 import { recordCurrentPartsLedger } from './fix-ledger.ts';
 import { acquireBoundJobWrite } from './job-writer.ts';
 import { tryJobDirectoryLock } from './job-outbox.ts';
-import { type CommandResult } from './interview.ts';
+import type { CommandResult } from './command-result.ts';
 import { assertProjectWriterVersion } from './package-upgrades.ts';
 import {
   assertCleanProjectStep, commitProjectStep, GITIGNORE_MIGRATION_LINE, migrateProjectGitignore,

@@ -1,7 +1,9 @@
 import { isDeepStrictEqual as equal } from 'node:util';
-import { asArray, classify, collectItems, isObject, type Finding } from './check.ts';
+import { asArray, isObject, type Finding } from './check-context.ts';
+import { classify, collectItems } from './check-interview.ts';
 import { hasPendingOther, isUndecidedDelegation, optionFile, validateChoice } from './choices.ts';
 import { INTAKE_QUESTION, intakeItem } from './intake.ts';
+import { parseStrictIsoClock } from './iso-clock.ts';
 import { jobHash } from './job-outbox.ts';
 import { OWNER_CHAT_SOURCE, ownerChatFinding } from './owner-chat.ts';
 import { Refusal, refuse } from './refusal.ts';
@@ -18,13 +20,13 @@ type AnswerResolution = { kind: 'answer'; question: string } & (
 type Resolution = { kind: 'no-change' } | AnswerResolution;
 type Closure = Source & { by: 'agent'; at: string; reason: string; resolution: Resolution };
 
-const nonblank = (value: unknown): value is string => typeof value === 'string' && value.trim() !== '';
+const nonblank = (value: unknown): value is string =>
+  typeof value === 'string' && value.trim() !== '' && !value.includes('\0') && !/[\uD800-\uDFFF]/u.test(value);
 const actKey = (jobId: Json | undefined, actId: Json | undefined): string => JSON.stringify([jobId, actId]);
 const sourceKey = (row: JsonObject): string => JSON.stringify([row.jobId, row.actId, row.order]);
 
 function clock(value: unknown): number {
-  return typeof value === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/.test(value)
-    ? Date.parse(value) : NaN;
+  return parseStrictIsoClock(value);
 }
 
 function invalid(path: string, detail: string): never {

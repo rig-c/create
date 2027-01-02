@@ -5,7 +5,8 @@
  * separately in `amendments[].lapsed`.
  */
 import { liveRecordedSignoff } from './amend.ts';
-import { asArray, collectSignoffs, isObject, type Finding } from './check.ts';
+import { asArray, isObject, type Finding } from './check-context.ts';
+import { collectSignoffs } from './check-signoffs.ts';
 import { collectReopens, liveSignoff, reopenIndex, type Reopen } from './reopen.ts';
 import { acceptedReviewVerdict, latestAccepted, readVersions } from './review.ts';
 import { PARTS_REVIEW, RIG_REVIEW, stageIndex } from './stages.ts';

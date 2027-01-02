@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from 'node:util';
 
-import { asArray, asString, collectSignoffs, isObject, type Finding } from './check.ts';
+import { asArray, asString, isObject, type Finding } from './check-context.ts';
+import { collectSignoffs } from './check-signoffs.ts';
 import { relativeInventory } from './draft-reuse.ts';
 import { ownerChatAuthorityFinding, ownerChatFinding } from './owner-chat.ts';
 import { collectPlanReplaced, retainedPlanStepAt } from './plan-history.ts';
@@ -30,21 +31,8 @@ export interface Amendment extends Reopen {
   readonly target: JsonObject;
 }
 
-export interface AmendmentApproval {
-  readonly path: string;
-  readonly stage: string;
-  readonly checkpoint?: string;
-  readonly reason: string;
-  readonly gap?: string;
-}
-
-export interface AmendmentSummary {
-  readonly path: string;
-  readonly target: JsonObject;
-  readonly lapsed: AmendmentApproval[];
-  readonly upstream: AmendmentApproval[];
-  readonly keep_by_binding: AmendmentApproval[];
-}
+import type { AmendmentApproval, AmendmentSummary } from './check-summary-types.ts';
+export type { AmendmentApproval, AmendmentSummary } from './check-summary-types.ts';
 
 export function isRiggingMotionAmendment(target: JsonObject | undefined): boolean {
   return target?.kind === 'motion-track' && target.stage === 'rigging';

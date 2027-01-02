@@ -2,7 +2,8 @@
 import { createHash } from 'node:crypto';
 import { realpathSync } from './check-reads.ts';
 import { isDeepStrictEqual } from 'node:util';
-import { asArray, isObject, PROJECT_SCHEMA, type Finding } from './check.ts';
+import { asArray, isObject, type Finding } from './check-context.ts';
+import { PROJECT_SCHEMA } from './check-project-record.ts';
 import { publicationFile } from './job-publication.ts';
 import { latestPartsReceipt, partsReceiptDraftId, recordedPartsVerdict } from './parts-verdict-record.ts';
 import { Refusal, refuse } from './refusal.ts';

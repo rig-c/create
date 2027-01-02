@@ -1,7 +1,9 @@
 import { pendingInterviewOptions } from './choices.ts';
 import { checkpointEnabled, checkpointRequired } from './plan-history.ts';
 import { currentAdvanceOutputFinding, isPublishAdvanceStage } from './job-advance.ts';
-import { activeCurrentSignoffTargetPath, asArray, collectSignoffs, isObject } from './check.ts';
+import { asArray, isObject } from './check-context.ts';
+import { collectSignoffs } from './check-signoffs.ts';
+import { activeCurrentSignoffTargetPath } from './check-stage-plan.ts';
 import { liveRecordedSignoff } from './amend.ts';
 import { liveSignoff } from './reopen.ts';
 import { PAUSED_STAGE, stageIndex } from './stages.ts';

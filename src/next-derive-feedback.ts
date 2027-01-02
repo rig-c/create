@@ -1,6 +1,6 @@
 import { pendingInterviewOptions } from './choices.ts';
 import { optionPublicationStage } from './job-publication.ts';
-import { asArray, isObject } from './check.ts';
+import { asArray, isObject } from './check-context.ts';
 import { shellWord } from './job-acts.ts';
 import { latestRiggingDraftFeedback } from './parts-verdict-record.ts';
 import { assertPartsActSource } from './parts-act.ts';

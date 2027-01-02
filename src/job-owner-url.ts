@@ -1,4 +1,4 @@
-import { isObject } from './check.ts';
+import { isObject } from './check-context.ts';
 import { ownerLanguageFinding } from './owner-language.ts';
 import type { JsonObject } from './templates.ts';
 

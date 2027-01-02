@@ -2,7 +2,7 @@ import { createRequire } from 'node:module';
 import { join, posix } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { readFileSync, realpathSync } from './check-reads.ts';
-import { asArray, isObject } from './check.ts';
+import { asArray, isObject } from './check-context.ts';
 import { literalFile } from './choices.ts';
 import { currentRecordHash, currentShapeFindings, PARTS_REPLACEMENT_SPEC, partsConfigPath, sha256, treeFiles } from './current.ts';
 import { refuse } from './refusal.ts';

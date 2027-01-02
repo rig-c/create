@@ -1,7 +1,7 @@
 /** The setup-painting declaration on retained build configs (create#32). */
 import { dirname, resolve } from 'node:path';
 
-import { asArray, asString, isObject, type Ctx } from './check.ts';
+import { asArray, asString, isObject, type Ctx } from './check-context.ts';
 import { readObject } from './cg-gates.ts';
 import { SETUP_PAINTING_MEASUREMENT_GUIDANCE } from './waypoints.ts';
 

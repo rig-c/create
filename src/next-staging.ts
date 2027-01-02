@@ -2,7 +2,7 @@ import { literalFile } from './choices.ts';
 import { readFileSync } from './check-reads.ts';
 import { RUN_RECORD_NAME } from './current.ts';
 import { posix } from 'node:path';
-import { asArray, isObject } from './check.ts';
+import { asArray, isObject } from './check-context.ts';
 import { PARTS_CHECK_FILE, partsCheckFindings, partsCheckRecord } from './parts-check.ts';
 import type { Json, JsonObject } from './templates.ts';
 import { checkRigReport, parseRigCheckReport, RIG_CHECK_REPORT_FILE } from './rig-check-report.ts';

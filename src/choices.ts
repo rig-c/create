@@ -2,7 +2,9 @@
 import { SceneError, committedScene } from './scene.ts';
 import { acceptedReviewVerdict, readVersions } from './review.ts';
 import { isDeepStrictEqual as equal } from 'node:util';
-import { answered, collectItems, collectSignoffs, collectionQuestion, loadCollection, isObject, type Ctx, type Finding, type Item } from './check.ts';
+import { isObject, type Ctx, type Finding, type Item } from './check-context.ts';
+import { answered, collectItems, collectionQuestion, loadCollection } from './check-interview.ts';
+import { collectSignoffs } from './check-signoffs.ts';
 import { withProjectRestore } from './project-carry.ts';
 import { COMPOSE_WIND_COMMAND, COMPOSE_WIND_GUIDANCE, composeWindDeclaration, composeWindEnforced, composeWindOptionFindings, DIRECTION_PHYSICS_CLIP_UNDECLARED, readComposeWind, readComposeWindResult, undeclaredComposeWind, type PhysicsOnlyClips } from './compose-wind.ts';
 import { OWNER_CHAT_SOURCE } from './owner-chat.ts';

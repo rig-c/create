@@ -9,7 +9,7 @@ import { readComposeRun, type CompositionChoiceRef } from './direction-compose.t
 import { directionLoopSeamFindings } from './direction-loop-seam.ts';
 import { MOTION_SEAMS_REQUEST_SPEC } from './direction-motion-seams.ts';
 import { join, relative, resolve, sep } from 'node:path';
-import type { Item } from './check.ts';
+import type { Item } from './check-context.ts';
 import { shellWord } from './job-acts.ts';
 import type { JsonObject } from './templates.ts';
 import { hasKeyedCamera } from './camera-choice.ts';

@@ -1,11 +1,11 @@
 import { readFileSync } from './check-reads.ts';
-import { asArray, isObject } from './check.ts';
+import { asArray, isObject } from './check-context.ts';
 import { literalFile } from './choices.ts';
 import {
   currentFileBinding, currentRigFileBinding, currentShapeFindings, outputRoot, outputSetHash,
   rigModelAtlasRelatives, sha256, verifiedLegacyMotionProvenance,
 } from './current.ts';
-import { type CommandResult } from './interview.ts';
+import type { CommandResult } from './command-result.ts';
 import { toolSubject } from './history-subjects.ts';
 import { commitToolWrite } from './project-step-commit.ts';
 import { adoptedOutputBindings, adoptedRigConfigBinding, resolveAdoptSource, wasNumberedRigAccepted } from './record-adopt.ts';

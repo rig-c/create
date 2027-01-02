@@ -1,6 +1,6 @@
 import { pendingCandidateComments } from './candidate-command.ts';
 import { BASELINE_PATHS, projectStepDirtyPaths } from './project-step-commit.ts';
-import type { Finding } from './check.ts';
+import type { Finding } from './check-context.ts';
 import { shellWord } from './job-acts.ts';
 import { pendingPublications } from './job-outbox.ts';
 import { Refusal } from './refusal.ts';

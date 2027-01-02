@@ -2,7 +2,7 @@
 import { dirname, join, resolve } from 'node:path';
 import { expectedAgentGuideFiles } from './agent-guide.ts';
 import { lstatSync, readFileSync, realpathSync } from './check-reads.ts';
-import { isObject, readJsonObject, type Finding } from './check.ts';
+import { isObject, readJsonObject, type Finding } from './check-context.ts';
 import { COLLECTION_SCHEMA, externalCollectionFile, isLiveMemberRoot } from './collection-binding-reader.ts';
 import { compareCreateTarballPin } from './create-tarball-identity.ts';
 import { LAST_NUMBERED_CREATE_RELEASE } from './numbered-retirement.ts';

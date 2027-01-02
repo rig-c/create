@@ -1,7 +1,9 @@
 import { createHash } from 'node:crypto';
 import { join, posix } from 'node:path';
 import { readFileSync } from './check-reads.ts';
-import { asArray, collectItems, isObject, PROJECT_SCHEMA } from './check.ts';
+import { asArray, isObject } from './check-context.ts';
+import { collectItems } from './check-interview.ts';
+import { PROJECT_SCHEMA } from './check-project-record.ts';
 import { answerCameraScenes, optionSetCameraScenes } from './camera-choice.ts';
 import { CHOICE_SPEC, OPTIONS_SPEC } from './choices.ts';
 import { optionSetWindRefusalBindings } from './compose-wind.ts';

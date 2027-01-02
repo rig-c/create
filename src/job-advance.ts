@@ -1,6 +1,6 @@
 import { linkSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { asArray, isObject, type CheckReport, type Finding } from './check.ts';
+import { asArray, isObject, type CheckReport, type Finding } from './check-context.ts';
 import { readFileSync, realpathSync } from './check-reads.ts';
 import { literalFile } from './choices.ts';
 import { currentFindings, currentHash, isCurrentProject, outputRoot, sha256, type CurrentKind } from './current.ts';

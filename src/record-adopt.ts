@@ -1,4 +1,4 @@
-import { asArray, isObject } from './check.ts';
+import { asArray, isObject } from './check-context.ts';
 import { withdrawnDirectionVerdicts } from './feedback.ts';
 import type { CurrentKind } from './current.ts';
 import { humanReviewVerdicts, readVersions } from './review.ts';

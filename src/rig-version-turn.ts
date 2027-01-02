@@ -1,4 +1,5 @@
-import { asArray, isObject, itemFor, type Ctx, type Finding } from './check.ts';
+import { asArray, isObject, type Ctx, type Finding } from './check-context.ts';
+import { itemFor } from './check-interview.ts';
 import { answerValueCandidates, pushDatedValueFindings } from './answer-value-candidates.ts';
 import { refuse } from './refusal.ts';
 import { type Json, type JsonObject } from './templates.ts';

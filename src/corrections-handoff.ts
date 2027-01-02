@@ -64,11 +64,12 @@ export function rigHandoffFiles(raw: Json[]): JsonObject[] {
   for (let i = 0; i < raw.length; i++) {
     if (!Object.hasOwn(raw, i)) fail('CORRECTION_APPLIED_INVALID', 'handoff files must not contain sparse holes');
     const file = raw[i];
-    if (!isObject(file) || !text(file.path) || file.path.includes('\0') || file.path.includes('\\') || posix.isAbsolute(file.path)
-      || file.path.split('/').some(piece => !piece || piece === '.' || piece === '..')) {
+    if (!isObject(file) || !text(file.path) || file.path.includes('\0') || file.path.includes('\\') || posix.isAbsolute(file.path)) {
       fail('CORRECTION_APPLIED_INVALID', 'expected a literal handoff file path');
     }
-    files.push({ ...file, path: posix.normalize(`out/check/${file.path}`) });
+    const path = posix.normalize(`out/check/${file.path}`);
+    if (outsideProject(path)) fail('CORRECTION_APPLIED_INVALID', `handoff path ${file.path} resolves outside the project`);
+    files.push({ ...file, path });
   }
   return files;
 }

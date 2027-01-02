@@ -10,7 +10,7 @@ import {
 } from './job-outbox-storage.ts';
 import { isJsonObject } from './job-outbox-version.ts';
 import { requireOwnerLanguage } from './owner-language.ts';
-import { refuse } from './refusal.ts';
+import { Refusal, refuse } from './refusal.ts';
 
 export function enqueuePublication<R extends PublicationResult>(
   root: string, binding: WriterBinding, result: R, intentBytes?: Buffer, commit?: string,
@@ -132,9 +132,11 @@ export function failPublication(root: string, entry: PendingPublication, failure
 
 /** Explicit close recovery retains the complete failed receipt; it never acknowledges publication. */
 export function retireRefusedPublications(root: string, entries: PendingPublication[]): void {
+  const canonicalRoot = realpathSync(root);
+  const planned: { entry: PendingPublication; pending: string; path: string; exists: boolean }[] = [];
   for (const entry of entries) {
     if (!entry.failure) refuse('JOB_PUBLISH_PENDING', 'project.json: an unfailed publication cannot be retired; run rig-create job reconcile first');
-    assertPending(entry, realpathSync(root), entry.id);
+    assertPending(entry, canonicalRoot, entry.id);
     pendingDirectory(root);
     privatePublicationDirectory(root, 'retired-publications');
     const directory = join(jobPrivateRoot(root), 'retired-publications');
@@ -147,10 +149,14 @@ export function retireRefusedPublications(root: string, entries: PendingPublicat
     if (existsSync(path) && JSON.stringify(readReceipt(path)) !== receipt) {
       path = join(directory, `${entry.id}-${jobHash(receipt)}.json`);
     }
-    if (!existsSync(path)) writePrivateJson(path, entry);
-    else if (JSON.stringify(readReceipt(path)) !== receipt) {
+    const exists = existsSync(path);
+    if (exists && JSON.stringify(readReceipt(path)) !== receipt) {
       refuse('JOB_OUTBOX_INVALID', 'project.json: retirement identity conflicts with a retained receipt; restore the original writer-owned archive');
     }
+    planned.push({ entry, pending, path, exists });
+  }
+  for (const { entry, pending, path, exists } of planned) {
+    if (!exists) writePrivateJson(path, entry);
     rmSync(pending);
     syncDirectory(join(jobPrivateRoot(root), 'outbox'));
   }
@@ -192,7 +198,10 @@ export function pendingPublicationHoles(root: string, readOnly = false): { code:
         message: `project.json: HOLE publication ${entry.id} for version hash ${entry.versionHash} ${changed ? 'has a changed or missing version' : 'is pending'}${entry.failure ? ` (${entry.failure.code}: ${entry.failure.message})` : ''}; restore the retained version/files and run rig-create job reconcile`,
       };
     });
-  } catch {
+  } catch (error) {
+    if (error instanceof Refusal && error.code === 'JOB_PUBLICATION_INVALID') {
+      return [{ code: error.code, path: 'project.json', message: error.message }];
+    }
     return [{ code: 'JOB_OUTBOX_INVALID', path: 'project.json', message: 'project.json: HOLE private publication outbox is unreadable; restore its owner-only bytes before rig-create job reconcile' }];
   }
 }

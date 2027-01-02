@@ -7,6 +7,7 @@ import { isDeepStrictEqual } from 'node:util';
 import type { Finding } from './finding.ts';
 import { gitSpawnError, spawnGitSync } from './git-spawn.ts';
 import { type JobReviewerBinding, type JobSubject, type RecordSubject, type RecordResult } from '@rig-c/review/job-host';
+import { checkNoDuplicateKeys } from './packages-upgrade-json.ts';
 import { refuse } from './refusal.ts';
 
 export type PublicationSubject = JobSubject | RecordSubject;
@@ -130,7 +131,13 @@ export function tryJobDirectoryLock(lock: string): (() => void) | null {
       }
       if (!install()) return null;
     }
-    return () => { rmSync(join(lock, token)); removeEmptyJobLock(lock); };
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      rmSync(join(lock, token), { force: true });
+      removeEmptyJobLock(lock);
+    };
   } finally { rmSync(candidate, { recursive: true, force: true }); }
 }
 
@@ -192,7 +199,8 @@ export function ensureJobPrivateIgnores(root: string): Finding | undefined {
 }
 
 export function privateDirectory(path: string): void {
-  if (existsSync(path)) {
+  const entry = lstatSync(path, { throwIfNoEntry: false });
+  if (entry) {
     assertPrivateDirectory(path);
     return;
   }
@@ -220,7 +228,10 @@ export function assertPrivateFile(path: string): void {
 
 export function privateJson(path: string): unknown {
   assertPrivateFile(path);
-  return JSON.parse(readFileSync(path, 'utf8'));
+  const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(readFileSync(path));
+  const value: unknown = JSON.parse(text);
+  checkNoDuplicateKeys(text);
+  return value;
 }
 
 export function syncDirectory(path: string): void {
@@ -250,8 +261,12 @@ export function readWriterBinding(root: string): WriterBinding | null {
   let value: WriterBinding;
   try { value = privateJson(path) as WriterBinding; }
   catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null; throw error; }
-  if (value?.schema !== 'rig-create/job-binding@1' || !value.identity || typeof value.jobId !== 'string'
-    || typeof value.origin !== 'string' || typeof value.fetchCapability !== 'string'
+  if (!value || typeof value !== 'object' || Array.isArray(value)
+    || value.schema !== 'rig-create/job-binding@1'
+    || !value.identity || typeof value.identity !== 'object' || Array.isArray(value.identity)
+    || typeof value.jobId !== 'string' || !value.jobId.trim()
+    || typeof value.origin !== 'string' || !value.origin.trim()
+    || typeof value.fetchCapability !== 'string' || !value.fetchCapability.trim()
     || value.listenerIncarnation !== undefined && typeof value.listenerIncarnation !== 'string') {
     refuse('JOB_BINDING_INVALID', 'project.json: malformed private live-job binding; reopen the job through rig-create job open');
   }
@@ -266,7 +281,8 @@ export function refuseJobIdentityMismatch(field: string, expected: unknown, actu
 }
 
 export function assertJobIdentity(expected: JobIdentity, found: JobIdentity): void {
-  for (const field of Object.keys(expected) as (keyof JobIdentity)[]) {
+  const fields = new Set([...Object.keys(expected), ...Object.keys(found)]) as Set<keyof JobIdentity>;
+  for (const field of fields) {
     if (!isDeepStrictEqual(expected[field], found[field])) {
       refuseJobIdentityMismatch(field, expected[field], found[field]);
     }

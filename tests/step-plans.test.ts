@@ -48,7 +48,7 @@ const DERIVED_METADATA_READS: Record<string, string[]> = {
   'stage-progress.ts': [
     "if (step.id === 'seethrough') entry.bound_layers_required = true;",
   ],
-  'step-plans.ts': [
+  'step-plans-check.ts': [
     "&& step === 'rigging' && (item.id === 'meshes' || item.id === 'turn')",
   ],
 };
@@ -69,8 +69,8 @@ test('#1373 a metadata exclusion does not hide a new value read of the same ques
     ['derived-plan.ts', 1, 'turn'],
     ['progress-writers.ts', 0, 'seethrough'],
     ['stage-progress.ts', 0, 'seethrough'],
-    ['step-plans.ts', 0, 'meshes'],
-    ['step-plans.ts', 0, 'turn'],
+    ['step-plans-check.ts', 0, 'meshes'],
+    ['step-plans-check.ts', 0, 'turn'],
   ] as const) {
     const metadata = DERIVED_METADATA_READS[file]?.[line];
     ok(metadata, `Expected the metadata exclusion for ${file} ${question}`);

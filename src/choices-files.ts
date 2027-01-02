@@ -8,8 +8,7 @@ import { checkNoDuplicateKeys } from './packages-upgrade-json.ts';
 import { CHOICE_ORDER_SPEC } from './stages.ts';
 import type { Json, JsonObject } from './templates.ts';
 
-export const OPTIONS_SPEC = 'rig-create/interview-options@1';
-export const CHOICE_SPEC = 'rig-create/interview-choice@1';
+export { CHOICE_SPEC, OPTIONS_SPEC } from './choices-specs.ts';
 export const FRAMING_DECISION_MISSING = 'FRAMING_DECISION_MISSING';
 /** Labels legacy warnings; dates alone never adopt choices. Correct at landing. */
 export const CHOICE_ANSWERS_SINCE = '2026-11-06T00:00:00Z';

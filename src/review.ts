@@ -12,7 +12,7 @@ import { assembleOnlyDraftTarget, assertDraftHasRig } from './draft-layout.ts';
 import { checkPreInterview } from './pre-interview.ts';
 import { Refusal, refuse, USAGE_EXIT } from './refusal.ts';
 import { collectReopens, liveSignoff, reopenIndex, type Reopen } from './reopen.ts';
-import { ADVANCE_ACCEPTED_DIRECTION_UNPUBLISHED } from './stage-progress.ts';
+import { ADVANCE_ACCEPTED_DIRECTION_UNPUBLISHED } from './stage-progress-publication.ts';
 import { PROJECT_STAGE_ORDER, RIG_REVIEW, stageIndex, stageOfStep } from './stages.ts';
 import type { JsonObject } from './templates.ts';
 import { generatorProvenanceNotice } from './generator-provenance.ts';

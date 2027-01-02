@@ -5,14 +5,17 @@ import { asArray, isObject } from './check-context.ts';
 import { collectItems } from './check-interview.ts';
 import { PROJECT_SCHEMA } from './check-project-record.ts';
 import { answerCameraScenes, optionSetCameraScenes } from './camera-choice.ts';
-import { CHOICE_SPEC, OPTIONS_SPEC } from './choices.ts';
+import { CHOICE_SPEC, OPTIONS_SPEC } from './choices-specs.ts';
 import { optionSetWindRefusalBindings } from './compose-wind.ts';
-import { CURRENT_KINDS, currentShapeFindings } from './current.ts';
+import { CURRENT_KINDS } from './current-inventory.ts';
+import { currentShapeFindings } from './current.ts';
 import { gitSpawnError, spawnGitSync } from './git-spawn.ts';
 import { intakeItem } from './intake.ts';
+import { parseStrictIsoClock } from './iso-clock.ts';
 import { derivedReceiptExtraBindings } from './plate-receipt.ts';
+import { decodeRecordObject } from './record-json.ts';
 import { refuse } from './refusal.ts';
-import { retainedCurrentRigActPath, retainedRigActPath } from './review-bust.ts';
+import { retainedCurrentRigActPath, retainedRigActPath } from './review-act-paths.ts';
 import { PLAN_STEPS, STEP_PLAN_SCHEMA } from './stages.ts';
 import { type Json, type JsonObject } from './templates.ts';
 import { BASELINE_PATHS } from './writer-commit-paths.ts';
@@ -27,7 +30,7 @@ const BASELINE_RESERVED = new Set([
 function baselineAssetPath(path: string, windRefusal = false): boolean {
   const parts = path.toLowerCase().split('/');
   const windEvidence = windRefusal && path.startsWith('evidence/wind/');
-  return !BASELINE_PROJECT_FILES.has(parts[0]!) && !/[\\:\0\r\n]/.test(path)
+  return !BASELINE_PROJECT_FILES.has(parts[0]!) && !/[\\:\0\r\n]/.test(path) && !/[\uD800-\uDFFF]/u.test(path)
     && parts.every((part, index) => part && part !== '.' && part !== '..'
       && (!BASELINE_RESERVED.has(part) || (part === 'scratch' && windEvidence && index >= 4))
       && !part.startsWith('.rig-create-'));
@@ -66,7 +69,7 @@ const BASELINE_RECORD_BINDING_SPECS: readonly BaselineRecordBindingSpec[] = [
       if (typeof row.sha256 === 'string' && typeof row.bytes === 'string') {
         const parsed = jsonObject(Buffer.from(row.bytes, 'utf8'));
         const selector = isObject(parsed?.source) && isObject(parsed.source.selector) ? parsed.source.selector : undefined;
-        if (selector?.kind === 'rig' && Number.isSafeInteger(selector.version)) {
+        if (selector?.kind === 'rig' && Number.isSafeInteger(selector.version) && Number(selector.version) > 0) {
           items.push({ path: retainedRigActPath(Number(selector.version), row.sha256), sha256: row.sha256 });
         } else if (selector?.kind === 'current' && selector.output === 'rig' && row.kind === 'comments' && baselineBinding(row.bust_config)) {
           items.push({ path: retainedCurrentRigActPath(row.sha256), sha256: row.sha256 });
@@ -171,8 +174,8 @@ function baselineRecordBindings(
     for (const plan of asArray(isObject(interview) ? interview.step_plans : undefined).filter(isObject)) {
       if (plan.schema !== STEP_PLAN_SCHEMA || !PLAN_STEPS.some(step => step === plan.step) || !baselineBinding(plan)
         || !Number.isSafeInteger(plan.bytes) || Number(plan.bytes) <= 0 || typeof plan.by !== 'string' || !plan.by.trim()
-        || typeof plan.at !== 'string' || !Number.isFinite(Date.parse(plan.at)) || !Array.isArray(plan.feedback)
-        || !Array.isArray(plan.inputs) || !plan.inputs.every(input => baselineBinding(input))) continue;
+        || typeof plan.at !== 'string' || !Number.isFinite(parseStrictIsoClock(plan.at)) || !Array.isArray(plan.feedback)
+        || !Array.isArray(plan.inputs) || !Array.from(plan.inputs).every(input => baselineBinding(input))) continue;
       add(plan);
       // plan propose stores registered inputs and --input together, with no source marker.
       for (const input of plan.inputs) add(input);
@@ -204,9 +207,8 @@ function baselineRecordBindings(
 function jsonObject(bytes: Buffer | undefined): JsonObject | undefined {
   if (!bytes) return;
   try {
-    const value: Json = JSON.parse(bytes.toString('utf8'));
-    if (isObject(value)) return value;
-  } catch { /* Malformed JSON supplies no bindings. */ }
+    return decodeRecordObject(bytes);
+  } catch { /* Malformed, invalid UTF-8, or ambiguous JSON supplies no bindings. */ }
 }
 
 function baselineRecord(bytes: Buffer | undefined): JsonObject | undefined {
@@ -271,7 +273,9 @@ export function baselineCommitMatches(dir: string, commit: string, parent: strin
 }
 
 export function baselineWorktreeFile(dir: string, path: string): string | undefined {
+  if (!path || path.startsWith('/') || /[\\:\0\r\n]/.test(path) || /[\uD800-\uDFFF]/u.test(path)) return;
   const parts = path.split('/');
+  if (parts.some(part => !part || part === '.' || part === '..')) return;
   const name = parts.pop()!;
   for (const part of parts) {
     if (!worktreeEntry(dir, part)?.isDirectory()) return;

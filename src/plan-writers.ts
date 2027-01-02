@@ -90,8 +90,11 @@ export function planCommand(args: string[], now: number): { stdout: string; exit
   }
   if (action === 'revise' && Object.keys(patch).length === 0 && !opts['--reason']) usage('revise needs at least one step field or --reason');
   if (patch.phase !== undefined && patch.phase !== 'rig' && patch.phase !== 'post') usage('--phase is rig or post');
+  if (!Number.isFinite(now)) usage('plan timestamp must be a finite epoch ms');
   if (patch.order !== undefined) {
-    const order = Number(patch.order);
+    const rawOrder = String(patch.order);
+    if (!/^-?(?:0|[1-9]\d*)(?:\.\d+)?$/.test(rawOrder) || /^-0(?:\.0+)?$/.test(rawOrder)) usage('--order needs a canonical decimal number');
+    const order = Number(rawOrder);
     if (!Number.isFinite(order)) usage('--order needs a finite number');
     if (isUnsafeInteger(order)) usage('--order needs a safe integer or a finite fractional number');
     patch.order = order;
@@ -237,12 +240,16 @@ function recordBarAmendment(
     if (!current || referenceArgument(supersedes) !== referenceArgument(current)) {
       refuse(BAR_AMENDMENT_SUPERSEDES_INVALID, `plan.bar_amendments: --supersedes ${opts['--supersedes']!} is not the active owner rule of ${id}; ${current ? `name ${referenceArgument(current)}` : 'the step has no active owner rule'}`);
     }
-    if (Date.parse(at) <= Date.parse(String(active!.at))) {
+    const currentTime = Date.parse(at);
+    const activeTime = Date.parse(String(active!.at));
+    if (!Number.isFinite(currentTime) || !Number.isFinite(activeTime) || currentTime <= activeTime) {
       refuse(BAR_AMENDMENT_CHRONOLOGY, `plan.bar_amendments: the owner's words must be recorded after the rule they replace or withdraw (${String(active!.at)}); record them after that time`);
     }
   } else if (replay && rule !== undefined && !withdraw && !active && replay.schema === BAR_AMENDMENT_V2 && replay.rule === null) {
     // The owner withdrew the rule; new words start a new chain in the same generation.
-    if (Date.parse(at) <= Date.parse(String(replay.at))) {
+    const currentTime = Date.parse(at);
+    const replayTime = Date.parse(String(replay.at));
+    if (!Number.isFinite(currentTime) || !Number.isFinite(replayTime) || currentTime <= replayTime) {
       refuse(BAR_AMENDMENT_CHRONOLOGY, `plan.bar_amendments: the owner's words must be recorded after the withdrawal (${String(replay.at)}); record them after that time`);
     }
   } else if (replay) {
@@ -295,7 +302,8 @@ function applyPlanEdit(
     if (action === 'replace' && patch.phase !== previous.phase) refuse('PLAN_STEP_INVALID', `plan.steps[${id}].phase: replace keeps the phase ${String(previous.phase)}; use the same phase`);
   }
   if (previous !== undefined) {
-    const revisionReason = opts['--reason'] ?? (Object.entries(patch).some(([key, value]) => JSON.stringify(value) !== JSON.stringify(previous[key]))
+    const revisionReason = opts['--reason'] ?? (Object.entries(patch).some(([key, value]) =>
+      !Object.hasOwn(previous, key) || JSON.stringify(value) !== JSON.stringify(previous[key]))
       ? 'Revise the authored step fields.' : 'Recheck the step against its recorded answers.');
     plan.replaced = [...asArray(plan.replaced), { step: structuredClone(previous), sha256: stepHash(previous),
       action: action === 'revise' ? 'revised' : 'removed', at, by: opts['--by']!, ...(action === 'revise' ? { reason: revisionReason } : {}) }];

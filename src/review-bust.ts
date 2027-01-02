@@ -101,13 +101,8 @@ export function prepareCurrentBustConfig(
   return config;
 }
 
-export function retainedRigActPath(version: number, sha256: string): string {
-  return `evidence/v${version}/${sha256}.act.json`;
-}
-
-export function retainedCurrentRigActPath(sha256: string): string {
-  return `evidence/current-rig/${sha256}.act.json`;
-}
+import { retainedCurrentRigActPath, retainedRigActPath } from './review-act-paths.ts';
+export { retainedCurrentRigActPath, retainedRigActPath };
 
 export function currentBustLandmarkCommands(
   root: string, project: JsonObject, config: string, sha256: string, retained = false,

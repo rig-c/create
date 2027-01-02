@@ -24,13 +24,13 @@ export const INTERVIEW_DOC_URL = 'https://github.com/rig-c/create/blob/main/docs
 
 /** Folders kept in git while empty (docs/PROJECT.md: tracked). Kept by a .gitkeep. */
 export const TRACKED_EMPTY_DIRS = ['inputs/references', 'evidence'] as const;
+import { FALLBACK_IDENTITY, gitIdentityArgs } from './git-identity.ts';
+export { FALLBACK_IDENTITY, gitIdentityArgs };
+
 /** Folders git ignores (docs/PROJECT.md: not tracked). Created empty. */
 export const IGNORED_DIRS = ['derived', 'outputs', 'scratch'] as const;
 
 export const GITIGNORE = ['/derived/', ...OUTPUTS_IGNORE, '/scratch/', 'node_modules/', `/${JOB_BINDING_FILE}`, `/${JOB_OUTBOX_DIRECTORY}/`, ''].join('\n');
-
-/** Used for a commit only, when git has no identity configured in the repository. */
-export const FALLBACK_IDENTITY = { name: 'rig-create', email: 'rig-create@localhost' } as const;
 
 export interface InitOptions {
   install: boolean;
@@ -96,15 +96,6 @@ function pinnedPackageJson(name: string): string {
 
 export function writePackageJson(dir: string, name: string): void {
   writeFileSync(join(dir, 'package.json'), pinnedPackageJson(name));
-}
-
-export function gitIdentityArgs(dir: string): { args: string[]; fallback: boolean } {
-  const name = run(['git', '--no-optional-locks', 'config', 'user.name'], dir);
-  const email = run(['git', '--no-optional-locks', 'config', 'user.email'], dir);
-  const args: string[] = [];
-  if (!name.ok || name.out.length === 0) args.push('-c', `user.name=${FALLBACK_IDENTITY.name}`);
-  if (!email.ok || email.out.length === 0) args.push('-c', `user.email=${FALLBACK_IDENTITY.email}`);
-  return { args, fallback: args.length > 0 };
 }
 
 export function hasGitIdentity(dir: string): boolean {

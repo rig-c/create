@@ -4,7 +4,7 @@ import { existsSync } from './check-reads.ts';
 import { join } from 'node:path';
 import { DIRECTION_COMPOSE_SPEC, composeInventory } from './direction-compose.ts';
 import { readDirection } from './direction.ts';
-import { asArray, isObject, type Finding } from './check.ts';
+import { asArray, isObject, type Finding } from './check-context.ts';
 import { jobHash, type NumberedPublicationSelector } from './job-outbox.ts';
 import { refuse } from './refusal.ts';
 import type { JsonObject } from './templates.ts';

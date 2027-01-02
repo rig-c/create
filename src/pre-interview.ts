@@ -4,7 +4,7 @@ import { readFileSync, realpathSync } from './check-reads.ts';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 
-import { asArray, asString, isObject, type Finding } from './check.ts';
+import { asArray, asString, isObject, type Finding } from './check-context.ts';
 import { REVIEW_ACCEPTS } from './stages.ts';
 import type { JsonObject } from './templates.ts';
 

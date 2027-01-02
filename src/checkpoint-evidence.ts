@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { lstatSync, readFileSync, realpathSync, statSync } from './check-reads.ts';
 import { join } from 'node:path';
 import { parseCheckpointEvidencePacket, type JobCheckpointEvidence } from '@rig-c/review/job-host';
-import { asArray, isObject, type Finding } from './check.ts';
+import { asArray, isObject, type Finding } from './check-context.ts';
 import { Refusal, refuse } from './refusal.ts';
 import type { JsonObject } from './templates.ts';
 

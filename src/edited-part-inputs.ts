@@ -1,6 +1,6 @@
 /** Bind parts' declared whole-file edit receipts; pixel measurements remain producer-owned. */
 import { posix, win32 } from 'node:path';
-import { asArray, isObject, type Finding } from './check.ts';
+import { asArray, isObject, type Finding } from './check-context.ts';
 import type { FileBinding } from './parts-verdict.ts';
 import type { Json, JsonObject } from './templates.ts';
 

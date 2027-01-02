@@ -1,5 +1,5 @@
 /** The fixed-camera N/A exception is identical for direction and provenance readers. */
-import { isObject, type Item } from './check.ts';
+import { isObject, type Item } from './check-context.ts';
 import type { Json, JsonObject } from './templates.ts';
 
 export function fixedNotApplicableCamera(section: string, item: Item | undefined, citation: Json | undefined, document: JsonObject | undefined): boolean {

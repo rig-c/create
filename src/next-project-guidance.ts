@@ -1,5 +1,5 @@
 import { FRAMING_DECISION_MISSING, pendingInterviewOptionsPath } from './choices.ts';
-import { isObject, type Finding, type Item } from './check.ts';
+import { isObject, type Finding, type Item } from './check-context.ts';
 import { CURRENT_DIRECTION_PATH } from './current-direction.ts';
 import { shellWord } from './job-acts.ts';
 import { Refusal } from './refusal.ts';

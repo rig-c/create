@@ -7,7 +7,7 @@ import { directionJson, objects } from './direction.ts';
 import { writePrivateJson } from './job-outbox.ts';
 import { CANDIDATE_PROOF_FILE, invalidCandidate, type CandidateProof, type CandidateSelector, type Seal } from './candidate-proof.ts';
 import { sceneBytes } from './scene.ts';
-import { isObject } from './check.ts';
+import { isObject } from './check-context.ts';
 import type { JsonObject } from './templates.ts';
 
 function writePackageJson(root: string, path: string, data: object): Seal {

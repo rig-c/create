@@ -7,7 +7,7 @@ import { checkDiffClasses } from './diff-classes.ts';
 import { recordedPartsFinding, recordedPartsVerdict } from './parts-verdict-record.ts';
 import { collectReopens, liveSignoff } from './reopen.ts';
 
-import type { Finding } from './check.ts';
+import type { Finding } from './check-context.ts';
 import type { JsonObject } from './templates.ts';
 
 export const DIFF_MAP_SINCE = '2026-11-06T00:00:00Z';

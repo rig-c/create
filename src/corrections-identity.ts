@@ -6,7 +6,7 @@ import { lstatSync, readdirSync } from './check-reads.ts';
 import { dirname, resolve } from 'node:path';
 import { isDeepStrictEqual as equal } from 'node:util';
 import { draftRigRequired, isAssembleOnlyDraft } from './draft-layout.ts';
-import { asArray, isObject, type Finding } from './check.ts';
+import { asArray, isObject, type Finding } from './check-context.ts';
 import type { Json, JsonObject } from './templates.ts';
 import { hex, text, closed, CorrectionError, fail, correctionBytes, correctionFile, correctionJson } from './corrections-evidence.ts';
 export { CORRECTION_SPEC, correctionHash, hex, text, id, date, closed, CorrectionError, fail, correctionBytes, correctionBinding, correctionFile, correctionJson, validateCorrectionPatch } from './corrections-evidence.ts';

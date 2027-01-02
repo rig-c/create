@@ -2,7 +2,7 @@ import { existsSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { startJobHost, type JobOwnerHost } from '@rig-c/review/job-host';
-import type { Finding } from './check.ts';
+import type { Finding } from './check-context.ts';
 import { refuse, USAGE_EXIT } from './refusal.ts';
 import {
   CURRENT_LIVE_MANIFEST, liveManifestPath, draftPackageIdentity, inspectCurrentPublication, inspectDraftPublication,

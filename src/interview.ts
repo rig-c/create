@@ -9,11 +9,8 @@ import { checkCollection, collectionDirOf, formatCollectionReport } from './pins
 import { refuse, USAGE_EXIT } from './refusal.ts';
 import { beginJobProgress } from './job-writer.ts';
 
-export interface CommandResult {
-  stdout: string;
-  exit: number;
-  stderr?: string;
-}
+export type { CommandResult } from './command-result.ts';
+import type { CommandResult } from './command-result.ts';
 
 export const INTERVIEW_HELP = `interview:
   --check          check project.json: each current interview has its guides, later rigging guides wait for approved parts,

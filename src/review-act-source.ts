@@ -8,7 +8,7 @@ import {
   eligibleRigDraftModel, liveManifestPath, publicationFile, publishedSourcePainting,
 } from './job-publication.ts';
 import { refuse } from './refusal.ts';
-import { asArray } from './check.ts';
+import { asArray } from './check-context.ts';
 import { stepHash } from './step-hash.ts';
 import { type Json, type JsonObject } from './templates.ts';
 import { type DraftReviewVerdictAct, type ReviewVerdictAct, isDraftReviewVerdict, object, file, failure } from './review-act-model.ts';

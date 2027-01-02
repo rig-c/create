@@ -2,7 +2,7 @@
 
 import { basename, dirname, join } from 'node:path';
 import { realpathSync } from './check-reads.ts';
-import { asArray, isObject, type Finding } from './check.ts';
+import { asArray, isObject, type Finding } from './check-context.ts';
 import { CURRENT_DIRECTION_PATH, DIRECTION_MOTION_SEAMS_SINCE } from './current-direction.ts';
 import { MOTION_SEAMS_REQUEST_SPEC } from './direction-motion-seams.ts';
 import { outputRoot, type CurrentKind } from './current.ts';

@@ -1,4 +1,5 @@
-import { asArray, isCurrentPathProject, isObject, priorPlanAnswerDates, type Item } from './check.ts';
+import { asArray, isObject, type Item } from './check-context.ts';
+import { isCurrentPathProject, priorPlanAnswerDates } from './check-stage-plan.ts';
 import { hasPendingOther } from './choices.ts';
 import { shellWord } from './job-acts.ts';
 import { planStepCompleted } from './plan-history.ts';

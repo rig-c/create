@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from './check-reads.ts';
 import { recordedComposePlacement } from './scene-stage-compose.ts';
 import { formatCompositionChoiceRef, type CompositionChoiceRef } from './direction-compose.ts';
-import { type Item } from './check.ts';
+import type { Item } from './check-context.ts';
 import { shellWord } from './job-acts.ts';
 import type { Json } from './templates.ts';
 import type { NextMove } from './next-report.ts';

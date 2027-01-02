@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { PROJECT_SCHEMA } from './check.ts';
+import { PROJECT_SCHEMA } from './check-project-record.ts';
 import { readProject } from './feedback.ts';
 import { acquireBoundJobWrite } from './job-writer.ts';
 import { parseOwnerLanguage, withOwnerLanguage } from './owner-language.ts';

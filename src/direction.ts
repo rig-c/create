@@ -6,7 +6,9 @@ import { assembleOnlyDraftPath, assembleOnlyDraftTarget, assembleOnlyVersionFind
 import { lstatSync, readFileSync, realpathSync } from './check-reads.ts';
 import { isAbsolute, join } from 'node:path';
 import { isDeepStrictEqual as equal } from 'node:util';
-import { asArray, collectItems, collectSignoffs, isDecision, isObject, loadCollection, type Ctx, type Finding, type Item } from './check.ts';
+import { asArray, isObject, type Ctx, type Finding, type Item } from './check-context.ts';
+import { collectItems, isDecision, loadCollection } from './check-interview.ts';
+import { collectSignoffs } from './check-signoffs.ts';
 import { optionFile, selection, validateChoice } from './choices.ts';
 import { collectPlanReplaced, retainedPlanStepAt } from './plan-history.ts';
 import { checkEntry } from './provenance.ts';

@@ -4,7 +4,7 @@ import { existsSync } from './check-reads.ts';
 import { outputRoot, sha256, stagedRigPartsMembership } from './current.ts';
 import { CURRENT_DIRECTION_PATH } from './current-direction.ts';
 import { join } from 'node:path';
-import { answered } from './check.ts';
+import { answered } from './check-interview.ts';
 import { locateCheckSource } from './check-project-input.ts';
 import { beginJobProgress } from './job-writer.ts';
 import { projectCommandRenderer } from './project-command.ts';

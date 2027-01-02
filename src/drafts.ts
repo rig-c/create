@@ -3,7 +3,7 @@ import { latestPartsVerdictStatus } from './parts-verdict-record.ts';
 import { ConfigInputsUnavailable, configInputReferences, DIRECTORY_INPUT_RECEIPT, DRAFT_CONFIG_INPUTS_SINCE, draftUnboundInputs, receiptSpec, resolveConfigInput } from './config-inputs.ts';
 import { readFileSync, realpathSync } from './check-reads.ts';
 import { relative, resolve, sep } from 'node:path';
-import { asArray, isObject, type Finding } from './check.ts';
+import { asArray, isObject, type Finding } from './check-context.ts';
 import { diffStackCandidates } from './diff-map.ts';
 import { binding, bindingAt, draftFileUnavailable, draftInputUnavailable, fileAt, inside, partsInventory, readDraftJson, sha } from './drafts-files.ts';
 import { checkDraftReuse, DRAFT_ID as idPattern } from './draft-reuse.ts';

@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { lstatSync, readFileSync, realpathSync } from './check-reads.ts';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
-import { asArray, isObject, type Item } from './check.ts';
+import { asArray, isObject, type Item } from './check-context.ts';
 import { structurePathIsIgnored } from './structure.ts';
 import { hasRoundedInteger } from './record-json.ts';
 import { checkNoDuplicateKeys } from './packages-upgrade-json.ts';
@@ -39,7 +39,7 @@ export function choiceAdoption(project: JsonObject, item?: Item): number | null 
 
 /** Read exact retained bytes, rejecting both lexical and canonical ignored roots. */
 export function literalFile(dir: string, path: string): string {
-  if (isAbsolute(path) || Buffer.from(path).toString('utf8') !== path
+  if (isAbsolute(path) || path.includes('\0') || path.includes('\\') || Buffer.from(path).toString('utf8') !== path
     || path.split('/').some(p => !p || p === '.' || p === '..')) throw Error('expected literal project-relative file path');
   let file = realpathSync(dir);
   const segments = path.split('/');

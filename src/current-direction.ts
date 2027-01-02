@@ -1,6 +1,7 @@
 import { PAINTING_IN_RIG_FILE } from '@rig-c/parts/src/parts.ts';
 import { isDeepStrictEqual as equal } from 'node:util';
-import { collectItems, isObject, loadCollection, type Item } from './check.ts';
+import { isObject, type Item } from './check-context.ts';
+import { collectItems, loadCollection } from './check-interview.ts';
 import { ChoiceError, compositionModelIdleDuration, declaredCompositionDuration } from './choices.ts';
 import { composeTilesIdle } from './compose-wind.ts';
 import { CAMERA_SCENE_BINDING_SINCE, cameraBindingFinding, cameraChoiceId, currentCameraBindingFinding, hasKeyedCamera } from './camera-choice.ts';

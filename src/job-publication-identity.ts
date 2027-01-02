@@ -3,7 +3,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { partsFileReferences } from '@rig-c/parts/src/parts.ts';
 import partsPackage from '@rig-c/parts/package.json';
 import { JOB_ACT_SCHEMA, JOB_API_SCHEMA } from '@rig-c/review/job-host';
-import { asArray, isObject, type Finding } from './check.ts';
+import { asArray, isObject, type Finding } from './check-context.ts';
 import { relativeInventory } from './draft-reuse.ts';
 import { isAssembleOnlyDraft } from './draft-layout.ts';
 import { latestPartsApproval } from './structure.ts';

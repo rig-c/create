@@ -1,6 +1,7 @@
 import { BODY_YAW_DIAL_BONE } from '@rig-c/parts/src/turn.ts';
 import { isDeepStrictEqual } from 'node:util';
-import { asArray, collectItems, isObject, type Finding } from './check.ts';
+import { asArray, isObject, type Finding } from './check-context.ts';
+import { collectItems } from './check-interview.ts';
 import { stageOfStep } from './stages.ts';
 import { HEAD_TURN_SINCE } from './waypoints.ts';
 import { type Json, type JsonObject } from './templates.ts';

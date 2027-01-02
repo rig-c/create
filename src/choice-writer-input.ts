@@ -1,7 +1,8 @@
 import { DISCARD_CANDIDATE_SUBMIT } from './candidate-submit.ts';
 import { intakeItem, intakeWarnings, INTAKE_QUESTION } from './intake.ts';
 import { readFileSync } from 'node:fs';
-import { collectItems, isObject, loadCollection, type Item } from './check.ts';
+import { isObject, type Item } from './check-context.ts';
+import { collectItems, loadCollection } from './check-interview.ts';
 import { refuse, USAGE_EXIT } from './refusal.ts';
 import { ChoiceError, choiceAdoption } from './choices.ts';
 import type { Json, JsonObject } from './templates.ts';

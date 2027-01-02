@@ -1,4 +1,4 @@
-import { isObject } from './check.ts';
+import { isObject } from './check-context.ts';
 import type { Json, JsonObject } from './templates.ts';
 
 /** Read the gates of a successful Core build without recomputing their measurements. */

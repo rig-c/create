@@ -3,7 +3,7 @@ import { candidateHostBinding } from './candidate-host.ts';
 import { CANDIDATE_PROOF_FILE, type CandidateProof } from './candidate-proof.ts';
 import { candidateBatchPaths, candidateOptionKey, CANDIDATE_STORAGE_PATH, readCandidateBatchIdentity } from './candidate-storage.ts';
 import { existsSync, lstatSync, readFileSync, realpathSync } from './check-reads.ts';
-import { asArray, isObject } from './check.ts';
+import { asArray, isObject } from './check-context.ts';
 import { commentEntryFinding } from './comment-record.ts';
 import { isCurrentProject, outputRoot, sha256 } from './current.ts';
 import { jobHash, privateJson, type CurrentPublicationOutput } from './job-outbox.ts';

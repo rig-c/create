@@ -1,7 +1,7 @@
 /**
  * Current-output comment status, `next` moves, and `comment_closures[]` (#1064).
  */
-import { isObject, type Finding } from './check.ts';
+import { isObject, type Finding } from './check-context.ts';
 import {
   COMMENT_NO_CHANGE_OWNER_REPLY_REQUIRED, COMMENT_NO_CHANGE_RELAY, checkCommentClosures, unattestedCode, unrelatedCode,
 } from './comment-closure-check.ts';

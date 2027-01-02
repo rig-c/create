@@ -3,7 +3,7 @@ import { literalFile } from './choices.ts';
 import { currentFileBinding, currentRigFileBinding, outputRoot, sha256 } from './current.ts';
 import { COMPOSE_MODEL_PATH } from './direction-loop-seam.ts';
 import { parseRigCheckReport, RIG_CHECK_REPORT_SPEC } from './rig-check-report.ts';
-import { isObject, type Finding } from './check.ts';
+import { isObject, type Finding } from './check-context.ts';
 import type { Json, JsonObject } from './templates.ts';
 
 export const VISIBLE_SWAY_SPEC = 'rig-parts-visible-sway/1';

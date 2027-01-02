@@ -2,7 +2,7 @@
 import { lstatSync, readFileSync, readdirSync } from './check-reads.ts';
 import { dirname, join, posix } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { asArray, isObject, type Finding } from './check.ts';
+import { asArray, isObject, type Finding } from './check-context.ts';
 import { successfulBuildReportGates } from './build-report.ts';
 import { literalFile } from './choices.ts';
 import { checkRigReport, RIG_CHECK_REPORT_FILE } from './rig-check-report.ts';

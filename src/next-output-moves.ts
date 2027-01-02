@@ -3,7 +3,9 @@ import { CURRENT_KINDS, hasNumberedOutputs, outputRoot, PLANNED_RIG_PHYSICS_MISS
 import { motionPlanFactsAt } from './motion-plan.ts';
 import { currentAdvanceOutputFinding } from './job-advance.ts';
 import { optionPublicationStage } from './job-publication.ts';
-import { answered, isObject, PLANNED_MOTION_RENDER_MISSING, type Finding, type Item } from './check.ts';
+import { isObject, type Finding, type Item } from './check-context.ts';
+import { answered } from './check-interview.ts';
+import { PLANNED_MOTION_RENDER_MISSING } from './check-planned-outputs.ts';
 import { shellWord } from './job-acts.ts';
 import { collectReopens, liveSignoff } from './reopen.ts';
 import { PAUSED_STAGE, stageIndex } from './stages.ts';

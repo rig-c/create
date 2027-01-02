@@ -1,4 +1,4 @@
-import { asArray, isObject, type Finding } from './check.ts';
+import { asArray, isObject, type Finding } from './check-context.ts';
 import { checkpointGeneration } from './plan-history.ts';
 import { stepHash } from './step-hash.ts';
 import { stageOfStep } from './stages.ts';

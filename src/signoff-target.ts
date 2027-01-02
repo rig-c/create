@@ -1,6 +1,7 @@
 /** Review signatures bind a current output or a numbered review and its retained inputs. */
 import { isDeepStrictEqual } from 'node:util';
-import { asArray, collectSignoffs, isObject, type Finding } from './check.ts';
+import { asArray, isObject, type Finding } from './check-context.ts';
+import { collectSignoffs } from './check-signoffs.ts';
 import { currentDirectionRun, currentOutputSupersedesSignoff, currentPartsRun, currentRecordHash, currentRigRun, currentShapeFindings, hasNumberedOutputs, isRunRecordFile, outputRoot, outputSetHash, treeFiles } from './current.ts';
 import { directionBinding } from './direction.ts';
 import { assembleOnlyDraftTarget, assembleOnlyVersionFinding, assertDraftHasRig, draftRigRequired, isAssembleOnlyDraft } from './draft-layout.ts';

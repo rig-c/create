@@ -7,7 +7,7 @@ import { existsSync, readFileSync, withExternalCheckRead } from './check-reads.t
 import { currentFileBinding, currentRigConfigBinding, currentRigFileBinding, matchesCurrentPartsAssembly, outputRoot, partsConfigPath, partsPublicationTime, verifiedLegacyMotionProvenance, type RigPartsMembership } from './current.ts';
 import { CURRENT_DIRECTION_PATH } from './current-direction.ts';
 import { isAbsolute, join, posix, resolve } from 'node:path';
-import { asArray, isObject, type CheckReport } from './check.ts';
+import { asArray, isObject, type CheckReport } from './check-context.ts';
 import { shellWord } from './job-acts.ts';
 import { ADVANCE_ACCEPTED_DIRECTION_UNPUBLISHED } from './stage-progress.ts';
 import type { JsonObject } from './templates.ts';

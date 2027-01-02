@@ -1,6 +1,7 @@
 /** Agent scene authority: every agent-authored scene derives from a recorded post_composition choice or decided delegation. */
 import { isDeepStrictEqual as equal } from 'node:util';
-import { asArray, collectItems, isObject, loadCollection, type Ctx, type Finding } from './check.ts';
+import { asArray, isObject, type Ctx, type Finding } from './check-context.ts';
+import { collectItems, loadCollection } from './check-interview.ts';
 import { CHOICE_SPEC, OPTIONS_SPEC, assembleFragments, literalFile, matchesChoiceVerbatim, optionFile, ownerDelegationValid, sameChoiceValue, selection } from './choices.ts';
 import { matchesOwnerChatQuote } from './owner-chat.ts';
 import { checkPlateReceipt } from './plate-receipt.ts';

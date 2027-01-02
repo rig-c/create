@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path';
 import { readFileSync } from './check-reads.ts';
 import { isDeepStrictEqual } from 'node:util';
 import { assertDraftAmendmentChanges, changedDraftInventory, collectAmendments } from './amend.ts';
-import { asArray } from './check.ts';
+import { asArray } from './check-context.ts';
 import { relativeInventory } from './draft-reuse.ts';
 import { draftPackageIdentity, publicationFile, publishedDraft, riggingDraftManifestBytes } from './job-publication.ts';
 import { jobHash, publicationVersionHash } from './job-outbox.ts';

@@ -2,7 +2,7 @@
 import { dirname, join, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { commentSource } from './comment-record.ts';
-import { isObject } from './check.ts';
+import { isObject } from './check-context.ts';
 import { legacyViewSince } from './correction-legacy-view.ts';
 import { bindMeshBatch, meshDeltaEntries, stageMeshBatch, type MeshDeltaCorrectionResult } from './correction-writers-batch.ts';
 import { correctionWriteInput } from './correction-writers-input.ts';

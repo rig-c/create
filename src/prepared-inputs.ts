@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { renameSync, rmSync, writeFileSync } from 'node:fs';
 import { lstatSync, readFileSync } from './check-reads.ts';
 import { dirname, join, relative, resolve, sep } from 'node:path';
-import { asArray, isObject, type Ctx } from './check.ts';
+import { asArray, isObject, type Ctx } from './check-context.ts';
 import { literalFile } from './choices.ts';
 import { readDraftProject, assertDraftDestination } from './draft-project-write.ts';
 import { acquireBoundJobWrite } from './job-writer.ts';

@@ -1,14 +1,9 @@
 import { hasPendingOther, isUndecidedDelegation } from './choices.ts';
 import { outputRoot, PLANNED_RIG_PHYSICS_MISSING, PLANNED_RIG_PHYSICS_UNAVAILABLE, PLANNED_RIG_PHYSICS_UNDECLARED } from './current.ts';
 import { isPublishAdvanceStage } from './job-advance.ts';
-import {
-  answered,
-  asArray,
-  isObject,
-  PLANNED_MOTION_RENDER_MISSING,
-  PLANNED_SEETHROUGH_LAYERS_MISSING,
-  type Finding,
-} from './check.ts';
+import { asArray, isObject, type Finding } from './check-context.ts';
+import { answered } from './check-interview.ts';
+import { PLANNED_MOTION_RENDER_MISSING, PLANNED_SEETHROUGH_LAYERS_MISSING } from './check-planned-outputs.ts';
 import { shellWord } from './job-acts.ts';
 import { acknowledgedDirectionCitation } from './job-outbox.ts';
 import { ADVANCE_ACCEPTED_DIRECTION_UNPUBLISHED } from './stage-progress.ts';

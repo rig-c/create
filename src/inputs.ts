@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { closeSync, fchmodSync, openSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { readFileSync, realpathSync, statSync } from './check-reads.ts';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
-import { asArray, isObject, readJsonObject, type Ctx } from './check.ts';
+import { asArray, isObject, readJsonObject, type Ctx } from './check-context.ts';
 import { sameArtworkFor } from './init.ts';
 import { acquireBoundJobWrite } from './job-writer.ts';
 import { toolSubject } from './history-subjects.ts';

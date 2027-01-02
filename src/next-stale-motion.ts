@@ -3,7 +3,7 @@
 import { join, posix } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { lstatSync, readFileSync, realpathSync } from './check-reads.ts';
-import { asArray, isObject, type Finding } from './check.ts';
+import { asArray, isObject, type Finding } from './check-context.ts';
 import { literalFile } from './choices.ts';
 import {
   builtFromNameAllowed,

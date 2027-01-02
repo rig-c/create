@@ -5,12 +5,12 @@ import { closeSync, constants, copyFileSync, lstatSync, mkdirSync, mkdtempSync, 
 import { tmpdir } from 'node:os';
 import { dirname, join, posix, resolve } from 'node:path';
 import { ADOPTED_COMPOSE_BUILD, adoptedComposeBuildMatches, stageAdoptedCompose } from './adopted-compose.ts';
-import { asArray, isObject } from './check.ts';
+import { asArray, isObject } from './check-context.ts';
 import { literalFile } from './choices.ts';
 import { adoptedComposeBindings } from './current-direction.ts';
 import { CURRENT_KINDS, currentRigFileBinding, currentShapeFindings, isRunRecordFile, outputRoot, sha256, treeFiles } from './current.ts';
 import { DirectionError } from './direction.ts';
-import type { CommandResult } from './interview.ts';
+import type { CommandResult } from './command-result.ts';
 import { shellWord } from './job-acts.ts';
 import { tryJobDirectoryLock } from './job-outbox.ts';
 import { Refusal, USAGE_EXIT, refuse } from './refusal.ts';

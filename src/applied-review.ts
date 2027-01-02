@@ -5,7 +5,7 @@ import { isAbsolute, relative, resolve, sep, posix } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 
 import type { Json } from './templates.ts';
-import { asArray, isObject, type Ctx } from './check.ts';
+import { asArray, isObject, type Ctx } from './check-context.ts';
 import { reviewConfigInputs, reviewHandoffInputs } from './review-package.ts';
 
 export const APPLIED_REVIEW_SINCE = '2026-11-06T00:00:00Z';

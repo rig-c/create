@@ -1,5 +1,5 @@
 import { type JobPublishedContext } from '@rig-c/review/job-host';
-import { asArray, isObject } from './check.ts';
+import { asArray, isObject } from './check-context.ts';
 import { jobHash } from './job-outbox.ts';
 import { refuse } from './refusal.ts';
 import type { Json, JsonObject } from './templates.ts';

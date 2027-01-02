@@ -2,7 +2,7 @@ import { literalFile } from './choices.ts';
 import { existsSync, readdirSync, readFileSync } from './check-reads.ts';
 import { sha256 } from './current.ts';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { asArray, isObject, type Finding } from './check.ts';
+import { asArray, isObject, type Finding } from './check-context.ts';
 import { shellWord } from './job-acts.ts';
 import { authoredLayersSource, DERIVED_LAYERS_SOURCE_MISMATCH, layersExportSource, registeredLayersPsdPath } from './prepared-inputs.ts';
 import { isScratchBindingPath } from './scratch-bindings.ts';

@@ -4,7 +4,7 @@ import { join, resolve } from 'node:path';
 import { asArray, isObject, COLLECTION_SCHEMA, type Finding } from './check.ts';
 import { canonicalCollectionStage, COLLECTION_STAGE_VALUES } from './collection.ts';
 import { checkCollectionRecord, readCollectionMemberProjects } from './pins-check.ts';
-import type { CommandResult } from './interview.ts';
+import type { CommandResult } from './command-result.ts';
 import { refuse, USAGE_EXIT } from './refusal.ts';
 import type { Json, JsonObject } from './templates.ts';
 

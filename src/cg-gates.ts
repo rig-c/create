@@ -26,7 +26,8 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from './check-reads.ts';
 import { dirname, relative, resolve, sep } from 'node:path';
 
-import { asString, isObject, itemFor, asArray, type Ctx } from './check.ts';
+import { asString, isObject, asArray, type Ctx } from './check-context.ts';
+import { itemFor } from './check-interview.ts';
 import { validConfigLoss } from './pre-interview.ts';
 import type { Json, JsonObject } from './templates.ts';
 

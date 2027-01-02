@@ -1,5 +1,5 @@
 /** Shared candidate walker and contract-date splitter for code-read interview answer values. */
-import type { Ctx, Finding } from './check.ts';
+import type { Ctx, Finding } from './check-context.ts';
 import type { Json, JsonObject } from './templates.ts';
 
 /** Records dated from this day refuse an unknown `turn` value or step-plan `meshes` key; earlier records WARN (#1322). */

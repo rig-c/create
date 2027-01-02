@@ -4,7 +4,9 @@
  * references continue to validate at check time.
  */
 import { validCarriedRigDraftVerdict } from './rig-draft-verdict.ts';
-import { asArray, asString, collectItems, isCurrentPathProject, isObject, itemFor, type CheckReport, type Ctx, type Finding, type Item } from './check.ts';
+import { asArray, asString, isObject, type CheckReport, type Ctx, type Finding, type Item } from './check-context.ts';
+import { collectItems, itemFor } from './check-interview.ts';
+import { isCurrentPathProject } from './check-stage-plan.ts';
 import { ownerChatAuthorityFinding } from './owner-chat.ts';
 import { answersOf, askAnswers } from './provenance.ts';
 import { REVIEW_ACCEPTS } from './stages.ts';

@@ -1,5 +1,5 @@
 /** Relayed words retain their own clock; at remains the writer's clock. */
-import type { Finding } from './check.ts';
+import type { Finding } from './check-context.ts';
 import { readVerbatim } from './record-input.ts';
 import { refuse, USAGE_EXIT } from './refusal.ts';
 import type { JsonObject } from './templates.ts';

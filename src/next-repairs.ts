@@ -1,6 +1,6 @@
 import { completedPlanStepNeedsAmendment, planStepCompleted } from './plan-history.ts';
 import { CURRENT_DIRECTION_PATH } from './current-direction.ts';
-import { asArray, isObject, type CheckReport } from './check.ts';
+import { asArray, isObject, type CheckReport } from './check-context.ts';
 import { shellWord } from './job-acts.ts';
 import { completedPlanRepairCommand } from './plan-answer-repairs.ts';
 import { PAUSED_STAGE, stepCoveredByApproval } from './stages.ts';

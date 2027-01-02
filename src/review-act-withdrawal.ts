@@ -1,7 +1,7 @@
 import { OWNER_CHAT_SOURCE, ownerChatFinding } from './owner-chat.ts';
 import { jobHash } from './job-outbox.ts';
 import { refuse } from './refusal.ts';
-import { type Finding } from './check.ts';
+import type { Finding } from './check-context.ts';
 import { type JsonObject } from './templates.ts';
 import { object, id, failure } from './review-act-model.ts';
 

@@ -1,6 +1,6 @@
 // Order output repairs upstream first and withhold moves that depend on stale products.
 
-import { asArray, isObject, type Finding } from './check.ts';
+import { asArray, isObject, type Finding } from './check-context.ts';
 import { CURRENT_KINDS, outputRoot, supersededByPartsReplacement, type CurrentKind } from './current.ts';
 import type { NextMove, NextReport } from './next-report.ts';
 import type { JsonObject } from './templates.ts';

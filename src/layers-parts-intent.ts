@@ -2,7 +2,7 @@ import type { PostRebuild } from './post-rebuild.ts';
 import { canWriteFromComposition } from './composition-writer.ts';
 import { composeTilesIdle } from './compose-wind.ts';
 import { CURRENT_DIRECTION_PATH } from './current-direction.ts';
-import { isObject, type Item } from './check.ts';
+import { isObject, type Item } from './check-context.ts';
 import { shellWord } from './job-acts.ts';
 import type { Json, JsonObject } from './templates.ts';
 import { SceneError } from './scene.ts';

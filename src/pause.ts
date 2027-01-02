@@ -1,6 +1,8 @@
 import { renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-import { asArray, collectItems, collectSignoffs, isObject, loadCollection } from './check.ts';
+import { asArray, isObject } from './check-context.ts';
+import { collectItems, loadCollection } from './check-interview.ts';
+import { collectSignoffs } from './check-signoffs.ts';
 import { readProject } from './feedback.ts';
 import { acquireBoundJobWrite } from './job-writer.ts';
 import { toolSubject } from './history-subjects.ts';

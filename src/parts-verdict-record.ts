@@ -10,7 +10,7 @@ import { jobHash } from './job-outbox.ts';
 import { decodeReviewAct, reviewActFindings, type PartsVerdictAct } from './review-act.ts';
 import { Refusal, refuse } from './refusal.ts';
 import { ReviewReadError, storedReviewRead } from './review-read.ts';
-import type { Finding } from './check.ts';
+import type { Finding } from './check-context.ts';
 import { checkPartsReadDraft } from './parts-verdict-draft.ts';
 import type { JsonObject } from './templates.ts';
 import { assertPartsCliArgs, decodePartsRead, failPartsReceipt as fail, isPartsObject as object, isPartsSha256 as sha, partsVerdictNames } from './parts-verdict-cli.ts';

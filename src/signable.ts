@@ -2,7 +2,7 @@ import { checkpointRequired } from './plan-history.ts';
 /**
  * Stored-act and writer signability checks for legacy sign-off and verdict routes.
  */
-import { asArray, isObject, type CheckReport } from './check.ts';
+import { asArray, isObject, type CheckReport } from './check-context.ts';
 import { refuse } from './refusal.ts';
 import { collectReopens, liveSignoff } from './reopen.ts';
 import { acceptedReviewVerdict } from './review.ts';

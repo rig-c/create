@@ -7,7 +7,7 @@ import { jobRuntimeExecArgv } from './job-writer.ts';
 import { JOB_CHEST_LANDMARKS_ACT_SCHEMA, type JobPublishedChestLandmark } from '@rig-c/review/job-host';
 import { readWriterBinding } from './job-outbox.ts';
 import { refuse } from './refusal.ts';
-import { asArray } from './check.ts';
+import { asArray } from './check-context.ts';
 import { type JsonObject } from './templates.ts';
 import { type ReviewActKind, type DecodedReviewAct, type ChestReviewVerdictAct, object, id, failure } from './review-act-model.ts';
 import { isDiscardReceipt } from './review-act-withdrawal.ts';

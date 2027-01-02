@@ -5,7 +5,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { spawnCommandSync } from './git-spawn.ts';
 import { acquireJobLock, enqueuePublication, failPublication, jobPrivateRoot, pendingPublications, readWriterBinding, type PendingPublication, type WriterBinding } from './job-outbox.ts';
 import { draftPackageIdentity, inspectDraftPublication, prepareDraftManifest } from './job-publication.ts';
-import { type Finding } from './check.ts';
+import type { Finding } from './check-context.ts';
 import { assertProjectWriterVersion } from './package-upgrades.ts';
 import { Refusal, refuse } from './refusal.ts';
 import { shellWord, type JobWriteAskTarget } from './job-acts.ts';

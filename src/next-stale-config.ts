@@ -3,7 +3,7 @@
 import { assemblyConfigChanges } from '@rig-c/parts/assembly-reading';
 import { collectAmendments } from './amend.ts';
 import { readFileSync, withExternalCheckRead } from './check-reads.ts';
-import { asArray, isObject } from './check.ts';
+import { asArray, isObject } from './check-context.ts';
 import { literalFile } from './choices.ts';
 import { partsAssemblyManifest, sha256 } from './current.ts';
 import type { NextMove } from './next-report.ts';

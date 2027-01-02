@@ -1,6 +1,6 @@
 import { TextDecoder } from 'node:util';
 import { physicsOnlyClips } from '@rig-c/parts/physics-clips';
-import type { Finding } from './check.ts';
+import type { Finding } from './check-context.ts';
 import { composeStageFindings, idleSearchLimitReached, readComposeRefusal, RETAINED_COMPOSE_REFUSAL_SUFFIX, type ComposeFinding } from './compose-refusal.ts';
 import { COMPOSE_VALUE_INVALID, ComposeValueError, composeValueFinding, readComposeValue } from './compose-value.ts';
 import { currentRigFileBinding, sha256 } from './current.ts';

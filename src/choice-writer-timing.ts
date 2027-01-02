@@ -1,4 +1,5 @@
-import { asArray, collectItems, isObject, loadCollection, type Item } from './check.ts';
+import { asArray, isObject, type Item } from './check-context.ts';
+import { collectItems, loadCollection } from './check-interview.ts';
 import { refuse } from './refusal.ts';
 import { currentRigOptionContext, optionFile, postOptionRigWasReplaced } from './choices.ts';
 import { composeTilesIdle } from './compose-wind.ts';

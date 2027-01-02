@@ -1,6 +1,6 @@
 /** Review act order is immaterial only within one human-reviewed publication. */
 import { isDeepStrictEqual } from 'node:util';
-import { asArray, isObject, type Finding } from './check.ts';
+import { asArray, isObject, type Finding } from './check-context.ts';
 import { decodeReviewAct, isRecordDirectionSignoff, retainedActBy, reviewActFindings, reviewActSignoff, SIGNOFF_TARGET_KINDS, signoffActVersion } from './review-act.ts';
 import type { JsonObject } from './templates.ts';
 

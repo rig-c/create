@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import { isObject, type CheckReport } from './check.ts';
+import { isObject, type CheckReport } from './check-context.ts';
 import { spawnCommandSync } from './git-spawn.ts';
 import { jobRuntimeExecArgv } from './job-writer.ts';
 import { refuse } from './refusal.ts';

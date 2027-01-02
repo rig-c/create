@@ -1,4 +1,6 @@
-import { asArray, classify, collectSignoffs, isObject, type Finding } from './check.ts';
+import { asArray, isObject, type Finding } from './check-context.ts';
+import { classify } from './check-interview.ts';
+import { collectSignoffs } from './check-signoffs.ts';
 import { collectReopens, liveSignoff } from './reopen.ts';
 import { approvalStageOfStep, hasStageOrder, stageIndex } from './stages.ts';
 import { stepHash } from './step-hash.ts';

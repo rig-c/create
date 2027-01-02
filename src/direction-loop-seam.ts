@@ -1,5 +1,5 @@
 import { readFileSync } from './check-reads.ts';
-import { isObject, type Finding } from './check.ts';
+import { isObject, type Finding } from './check-context.ts';
 import { literalFile, sha256 } from './choices.ts';
 import { matchesPackedDuration } from './direction-clock.ts';
 import type { MotionLoopSeamPolicy } from './motion-loop-seam.ts';

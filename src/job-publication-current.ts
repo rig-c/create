@@ -7,7 +7,7 @@ import { isDeepStrictEqual } from 'node:util';
 import * as reviewJobHost from '@rig-c/review/job-host';
 import { type JobPublishedContext, type JobSelector } from '@rig-c/review/job-host';
 import { asArray, isObject } from './job-publication-json.ts';
-import type { Finding } from './check.ts';
+import type { Finding } from './check-context.ts';
 import { COMPOSE_CAMERA_REPORT_SPEC, validateComposeCameraModel } from './direction-compose.ts';
 import { DirectionError } from './direction.ts';
 import { CURRENT_PUBLICATION_OUTPUTS, jobHash, pendingPublications, isRecordResult, type CurrentPublicationOutput, type CurrentPublicationSelector, type PendingPublication } from './job-outbox.ts';

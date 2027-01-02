@@ -1,6 +1,8 @@
 /** Create-owned composition declarations. Producer measurements are only read. */
 import { isDeepStrictEqual as equal } from 'node:util';
-import { asArray, collectItems, collectSignoffs, isObject, loadCollection, type Ctx, type Finding } from './check.ts';
+import { asArray, isObject, type Ctx, type Finding } from './check-context.ts';
+import { collectItems, loadCollection } from './check-interview.ts';
+import { collectSignoffs } from './check-signoffs.ts';
 import { literalFile } from './choices.ts';
 import { CURRENT_MOTION_FRAMES, currentFileBinding, currentHash, currentMotionSetBinding, currentRigFileBinding, outputRoot, verifiedLegacyMotionProvenance } from './current.ts';
 import { assembleOnlyDraftPath, assembleOnlyDraftTarget, assembleOnlyVersionFinding, draftRigRequired } from './draft-layout.ts';

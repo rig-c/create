@@ -5,7 +5,7 @@
  * refuses from `SCRATCH_BINDING_SINCE` (or without a readable date) and WARNs earlier.
  */
 import { posix } from 'node:path';
-import type { Finding } from './check.ts';
+import type { Finding } from './check-context.ts';
 import { refuse } from './refusal.ts';
 import type { Json, JsonObject } from './templates.ts';
 

@@ -4,7 +4,7 @@ import { basename, dirname, posix } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import corePackage from '@rig-c/core/package.json';
 import partsPackage from '@rig-c/parts/package.json';
-import { asArray, isObject, type Finding } from './check.ts';
+import { asArray, isObject, type Finding } from './check-context.ts';
 import { outputRoot, type CurrentKind } from './current.ts';
 import { RunRecordError, validateRunRecord } from './run-record.ts';
 import type { JsonObject } from './templates.ts';

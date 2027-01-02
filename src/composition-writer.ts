@@ -1,14 +1,16 @@
 import { resolve } from 'node:path';
 import { ADOPTED_COMPOSE_BUILD } from './adopted-compose.ts';
 import { cameraBindingFinding, cameraChoiceId, hasKeyedCamera } from './camera-choice.ts';
-import { collectItems, isObject, loadCollection, PROJECT_SCHEMA, type Item } from './check.ts';
+import { isObject, type Item } from './check-context.ts';
+import { collectItems, loadCollection } from './check-interview.ts';
+import { PROJECT_SCHEMA } from './check-project-record.ts';
 import { compositionModelIdleDuration, declaredCompositionDuration, pendingInterviewOptions } from './choices.ts';
 import { readComposeValue, type ComposeValueSpec } from './compose-value.ts';
 import { fixedCompositionScene } from './composition-scene.ts';
 import { assertCurrentDirectionPlanAnswers, CURRENT_DIRECTION_PATH, prepareCurrentDirection } from './current-direction.ts';
 import { directionSpecBytes, writeDirectionSpecs } from './direction-spec-write.ts';
 import { directionFail, directionHash, directionJson, objects } from './direction.ts';
-import type { CommandResult } from './interview.ts';
+import type { CommandResult } from './command-result.ts';
 import { matchesOwnerChatQuote, ownerChatAuthorityFinding } from './owner-chat.ts';
 import { commitProjectStep } from './project-step-commit.ts';
 import { refuse, USAGE_EXIT } from './refusal.ts';

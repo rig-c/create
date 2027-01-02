@@ -25,9 +25,10 @@ import { matchesOwnerChatQuote } from './owner-chat.ts';
  *   direction call and needs a citation, and it cites a post item (or a
  *   framing answer), never a rig waypoint.
  */
-import { answered, asArray, asString, collectionQuestion, isDecision, isObject, itemFor, type Ctx, type Item } from './check.ts';
+import { asArray, asString, isObject, type Ctx, type Item } from './check-context.ts';
+import { answered, collectionQuestion, isDecision, itemFor } from './check-interview.ts';
 import type { PartsSections } from './parts-sections.ts';
-import { readConfigSections, readProvenanceFile, type ConfigRead } from './provenance-config-read.ts';
+import { readConfigSections, readProvenanceFile } from './provenance-config-read.ts';
 import type { Json, JsonObject } from './templates.ts';
 import { SECTION_PLACEMENT, WAYPOINT_ASKS } from './waypoints.ts';
 import { currentStepPlan, planStepOfGuide } from './stages.ts';
@@ -47,14 +48,8 @@ function stepPlanCites(ctx: Ctx, item: Item, delegated: boolean, quote: string |
   } catch { return false; }
 }
 
-export interface ProvenanceSummary {
-  readonly version: string;
-  readonly kind: 'rig' | 'post';
-  readonly config_path: string | null;
-  readonly config: ConfigRead;
-  /** The sections checked: the config's keys when verified, else the ones provenance lists. */
-  readonly sections: string[];
-}
+import type { ProvenanceSummary } from './check-summary-types.ts';
+export type { ProvenanceSummary } from './check-summary-types.ts';
 
 function versionLabel(v: JsonObject, index: number): string {
   return typeof v.n === 'number' ? `versions[v${v.n}]` : `versions[${index}]`;

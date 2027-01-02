@@ -11,7 +11,7 @@
 import { readFileSync, realpathSync, statSync } from './check-reads.ts';
 import { resolve, sep } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { asArray, isObject, type Ctx, type Finding } from './check.ts';
+import { asArray, isObject, type Ctx, type Finding } from './check-context.ts';
 import { literalFile, sha256 } from './choices.ts';
 import { IGNORED_DIRS } from './init.ts';
 import { partsCheckStaleness } from './parts-check-inventory.ts';

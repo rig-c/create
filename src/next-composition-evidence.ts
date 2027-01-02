@@ -4,7 +4,7 @@ import { literalFile } from './choices.ts';
 import { readFileSync } from './check-reads.ts';
 import { currentRigFileBinding, sha256 } from './current.ts';
 import { COMPOSE_CHECK_PATH } from './current-direction.ts';
-import { asArray, isObject } from './check.ts';
+import { asArray, isObject } from './check-context.ts';
 import type { Json, JsonObject } from './templates.ts';
 import { sceneBinding, sceneBytes, SceneError } from './scene.ts';
 import { DirectionError, directionJson } from './direction.ts';

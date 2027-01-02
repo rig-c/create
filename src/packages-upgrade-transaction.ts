@@ -3,7 +3,7 @@ import { existsSync, lstatSync, mkdtempSync, readFileSync, renameSync, rmSync, w
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { GUIDE_FILES } from './agent-guide.ts';
-import { isObject } from './check.ts';
+import { isObject } from './check-context.ts';
 import { toolListSubject } from './history-subjects.ts';
 import { isCollectionMemberDir, packageUpgradeFindings } from './package-upgrades.ts';
 import { computeGuideWrites, formatGuideRewriteLine, upgradeMemberGuides, type GuideRewrite } from './packages-upgrade-guides.ts';

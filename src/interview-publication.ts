@@ -1,4 +1,6 @@
+import { isAbsolute, win32 } from 'node:path';
 import type { JobPublicationV3 } from '@rig-c/review/job-host';
+import { isStrictUtcInstant } from './iso-clock.ts';
 import type { Json, JsonObject } from './templates.ts';
 
 export interface PublishedInterviewSet {
@@ -16,19 +18,29 @@ export interface InterviewPublication {
 export const publicationIdentifier = (value: unknown): value is string => typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(value);
 const sha256 = (value: unknown): boolean => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 const isObject = (value: Json | undefined): value is JsonObject => value !== null && typeof value === 'object' && !Array.isArray(value);
-const utcInstant = (value: unknown): value is string => typeof value === 'string'
-  && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z$/.test(value) && Number.isFinite(Date.parse(value));
+const utcInstant = isStrictUtcInstant;
+const literalPublicationPath = (value: unknown): value is string =>
+  typeof value === 'string' && value.length > 0 && value.trim() === value
+  && !value.includes('\0') && !value.includes('\\') && !/[\uD800-\uDFFF]/u.test(value)
+  && !isAbsolute(value) && !win32.isAbsolute(value)
+  && value.split('/').every(piece => piece && piece !== '.' && piece !== '..');
 
 export function isInterviewPublication(value: InterviewPublication | undefined): value is InterviewPublication {
-  return value !== undefined && value !== null && (value.publishedAt === undefined || utcInstant(value.publishedAt))
-    && Array.isArray(value.sets) && value.sets.length > 0 && value.sets.every(set => set && publicationIdentifier(set.questionId)
-      && publicationIdentifier(set.setId) && typeof set.path === 'string' && set.path !== '' && sha256(set.sha256));
+  if (value === undefined || value === null || (value.publishedAt !== undefined && !utcInstant(value.publishedAt))
+    || !Array.isArray(value.sets) || value.sets.length === 0) return false;
+  for (let i = 0; i < value.sets.length; i++) {
+    if (!Object.hasOwn(value.sets, i)) return false;
+    const set = value.sets[i];
+    if (!set || !publicationIdentifier(set.questionId) || !publicationIdentifier(set.setId)
+      || !literalPublicationPath(set.path) || !sha256(set.sha256)) return false;
+  }
+  return true;
 }
 
 /** Copy Review's declared source identities, using the entire grouped publication when present. */
 export function reviewInterviewPublication(value: Pick<JobPublicationV3, 'source' | 'publishedAt'>, recordHash: string): InterviewPublication | null {
   const source = value.source;
-  if (!source || !('subject' in source) || source.subject !== 'option-set' || source.projectHash !== recordHash) return null;
+  if (!source || !Object.hasOwn(source, 'subject') || source.subject !== 'option-set' || source.projectHash !== recordHash) return null;
   const rows = source.optionSets ?? [{ questionId: source.selection.questionId, setId: source.selection.setId,
     optionSet: source.optionSet, optionSetFile: source.optionSetFile }];
   const sets = rows.flatMap(({ questionId, setId, optionSet, optionSetFile }) => optionSet.id === setId && optionSet.sha256 === optionSetFile.sha256

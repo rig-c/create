@@ -1,6 +1,7 @@
 /** Approval bindings for local and inherited answer revisions. */
 import { createHash } from 'node:crypto';
-import { answered, asArray, classify, collectItems, isObject, itemFor, loadCollection, postNotPassed, type Ctx, type Finding, type Item } from './check.ts';
+import { asArray, isObject, type Ctx, type Finding, type Item } from './check-context.ts';
+import { answered, classify, collectItems, itemFor, loadCollection, postNotPassed } from './check-interview.ts';
 import { retainedPlanStepAt } from './plan-history.ts';
 import { refuse } from './refusal.ts';
 import { approvalStageOfStep, currentStepPlan, hasStageOrder, planStepOfGuide, STEP_PLAN_SOURCE } from './stages.ts';

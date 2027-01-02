@@ -1,6 +1,7 @@
 import type { Amendment } from './amend.ts';
 import { hasKeyedCamera, validateCameraSceneBinding } from './camera-choice.ts';
-import { asArray, isCurrentPathProject, isObject, type CheckReport, type Finding, type Item } from './check.ts';
+import { asArray, isObject, type CheckReport, type Finding, type Item } from './check-context.ts';
+import { isCurrentPathProject } from './check-stage-plan.ts';
 import { ChoiceError, currentRigOptionContext, optionFile, pendingInterviewOptions, postOptionRigWasReplaced, validateContext } from './choices.ts';
 import { ComposeValueError, readComposeValue, type ComposeValueSpec } from './compose-value.ts';
 import { composeTilesIdle, composeWindDeclaration, readComposeWindResult } from './compose-wind.ts';

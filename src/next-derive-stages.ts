@@ -1,7 +1,7 @@
 import { missingPickSignoffSteps, pickSignoffEvidence } from './pick-signoff.ts';
 import { hasPendingOther, isUndecidedDelegation } from './choices.ts';
 import { currentAdvanceOutputFinding, isPublishAdvanceStage } from './job-advance.ts';
-import { postNotPassed } from './check.ts';
+import { postNotPassed } from './check-interview.ts';
 import { shellWord } from './job-acts.ts';
 import { pausedFrom } from './pause.ts';
 import { canonicalProjectStage, isOpenInterviewStage, PAUSED_STAGE } from './stages.ts';

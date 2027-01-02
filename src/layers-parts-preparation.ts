@@ -1,6 +1,7 @@
 import { MESHES_WAYPOINT } from './meshes-bust.ts';
 import { PHYSICS_PLAN_STEP } from './current.ts';
-import { asArray, collectItems, isObject, loadCollection, type Item } from './check.ts';
+import { asArray, isObject, type Item } from './check-context.ts';
+import { collectItems, loadCollection } from './check-interview.ts';
 import { shellWord } from './job-acts.ts';
 import { currentStepPlan } from './stages.ts';
 import type { JsonObject } from './templates.ts';

@@ -1,6 +1,6 @@
 /** Bind the producer's published receipt bytes, without repeating its measurements. */
 import { dirname, posix, resolve } from 'node:path';
-import { asArray, isObject, type Ctx } from './check.ts';
+import { asArray, isObject, type Ctx } from './check-context.ts';
 import { hash, hex, lowercaseHash, parseReceipt, receiptBytes, relativePath, type ReceiptFile } from './plate-receipt-files.ts';
 import { EXTERNAL_RECEIPT_SPEC, KNOWN_SPECS, MATTE_RECEIPT_SPEC, PLATE_SPEC, verifyExternalReport, verifyMatteReport, verifyPlateReport, type MaskReceiptSpec } from './plate-receipt-reports.ts';
 import type { Json, JsonObject } from './templates.ts';

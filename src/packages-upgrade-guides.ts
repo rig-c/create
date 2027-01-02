@@ -2,7 +2,7 @@ import { existsSync, lstatSync, readFileSync, rmSync, statSync, writeFileSync } 
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { AGENT_REFERENCE, expectedAgentGuideFiles, GUIDE_FILES } from './agent-guide.ts';
-import { isObject } from './check.ts';
+import { isObject } from './check-context.ts';
 import { toolListSubject } from './history-subjects.ts';
 import { assertProjectWriterVersion, packageUpgradeFindings } from './package-upgrades.ts';
 import { checkNoDuplicateKeys } from './packages-upgrade-json.ts';

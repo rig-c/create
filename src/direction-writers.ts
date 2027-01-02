@@ -10,7 +10,7 @@ import { sceneBytes, SceneError } from './scene.ts';
 import { refuseNumberedWriter } from './numbered-retirement.ts';
 import { refuse, USAGE_EXIT } from './refusal.ts';
 import { baselineOf, newFindings } from './refusal-baseline.ts';
-import type { CommandResult } from './interview.ts';
+import type { CommandResult } from './command-result.ts';
 import { toolListSubject, toolSubject } from './history-subjects.ts';
 import { assertCleanProjectStep, commitProjectStep, commitToolWrite } from './project-step-commit.ts';
 import { acquireBoundJobWrite } from './job-writer.ts';

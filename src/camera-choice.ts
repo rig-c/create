@@ -1,5 +1,6 @@
 import { isDeepStrictEqual as equal } from 'node:util';
-import { asArray, collectItems, isObject, loadCollection } from './check.ts';
+import { asArray, isObject } from './check-context.ts';
+import { collectItems, loadCollection } from './check-interview.ts';
 import { ChoiceError } from './choices.ts';
 import { sceneBinding, sceneBytes, SceneError } from './scene.ts';
 import { resolveAnswerValue } from './scene-authority.ts';

@@ -1,4 +1,5 @@
-import { asArray, asString, collectSignoffs, isObject, type Finding } from './check.ts';
+import { asArray, asString, isObject, type Finding } from './check-context.ts';
+import { collectSignoffs } from './check-signoffs.ts';
 import { collectAmendments } from './amend.ts';
 import { REOPEN_RESTART_OWNER_CHAT_SINCE, ownerChatAuthorityFinding } from './owner-chat.ts';
 import { reviewActFindings } from './review-act.ts';

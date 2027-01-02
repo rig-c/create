@@ -53,7 +53,8 @@ export function correctionApprovalFindings(project: JsonObject, stage: string, s
   const out: Finding[] = [];
   if (!correctionsAdopted(project)) return out;
   const adoptedAt = date((project.corrections_contract as JsonObject).adopted_at);
-  const signoffAt = signoff ? date(signoff.at) : NaN;
+  const hasSignoffAt = signoff !== undefined && signoff.at !== undefined;
+  const signoffAt = hasSignoffAt ? date(signoff.at) : NaN;
   const records = bindings(project.corrections);
   const relevant = records.filter(r => r.stage === stage && r.verdict !== 'withdrawn' && correctionIsLive(project, r)
     && Number.isFinite(adoptedAt) && date(r.at) >= adoptedAt);
@@ -62,7 +63,7 @@ export function correctionApprovalFindings(project: JsonObject, stage: string, s
       const successor = meshDeltaSuccessor(project, n);
       const registeredAt = successor ? date(isObject(successor.registration) ? successor.registration.at : successor.at) : undefined;
       if (!successor || !versionUsesMeshDelta(successor, target)
-        || (signoff && (registeredAt === undefined || !Number.isFinite(registeredAt) || !Number.isFinite(signoffAt) || registeredAt > signoffAt))) {
+        || (signoff && (registeredAt === undefined || !Number.isFinite(registeredAt) || (hasSignoffAt && (!Number.isFinite(signoffAt) || registeredAt > signoffAt))))) {
         out.push(correctionFinding('CORRECTION_PENDING', `corrections[${String(target.record.id)}]`, `register a new rig version using Parts revision ${target.revision} before approving rig-review`));
       }
     }
@@ -77,7 +78,7 @@ export function correctionApprovalFindings(project: JsonObject, stage: string, s
     if (isObject(r.artifact) && r.artifact.kind === 'part-image') {
       const resolving = partImageResolvingDraft(project, r);
       const resolvedAt = isObject(r.closure) ? date(r.closure.at) : resolving ? date(resolving.at) : Infinity;
-      if (!resolving || (signoff && (!Number.isFinite(resolvedAt) || !Number.isFinite(signoffAt) || resolvedAt > signoffAt))) {
+      if (!resolving || (signoff && (!Number.isFinite(resolvedAt) || (hasSignoffAt && (!Number.isFinite(signoffAt) || resolvedAt > signoffAt))))) {
         out.push(correctionFinding('CORRECTION_PENDING', path, `resolve active correction before approving ${stage}`));
         continue;
       }
@@ -91,7 +92,7 @@ export function correctionApprovalFindings(project: JsonObject, stage: string, s
       continue;
     }
     const closureAt = isObject(r.closure) ? date(r.closure.at) : NaN;
-    if (!isObject(r.outcome) || (signoff && (!isObject(r.closure) || !Number.isFinite(closureAt) || !Number.isFinite(signoffAt) || closureAt > signoffAt))) {
+    if (!isObject(r.outcome) || (signoff && (!isObject(r.closure) || !Number.isFinite(closureAt) || (hasSignoffAt && (!Number.isFinite(signoffAt) || closureAt > signoffAt))))) {
       out.push(correctionFinding('CORRECTION_PENDING', path, `resolve active correction before approving ${stage}`));
       continue;
     }

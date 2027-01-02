@@ -1,34 +1,30 @@
 /** Finalized semantic acts. This reader never opens Review's private state. */
-import { PARTS_CLI_RECEIPT, partsReceiptDraftId } from './parts-verdict-record.ts';
 import { isDeepStrictEqual } from 'node:util';
-import { JOB_CHEST_LANDMARKS_ACT_SCHEMA, JOB_MESH_EDITS_ACT_SCHEMA } from '@rig-c/review/job-host';
-import { isRiggingDraftAct, partsCarryAmendment } from './parts-act.ts';
-import { jobHash } from './job-outbox.ts';
-import { draftPackageIdentity, eligibleRigDraftModel } from './job-publication.ts';
-import { bustConfigPath, editableBustConfigPath, frozenBustConfigHash } from './review-bust.ts';
-import { Refusal, refuse } from './refusal.ts';
+import { JOB_CHEST_LANDMARKS_ACT_SCHEMA } from '@rig-c/review/job-host';
+import { asArray, collectItems, type Finding } from './check.ts';
 import { INTAKE_QUESTION, intakeItem } from './intake.ts';
-import { collectItems, asArray, isObject, type Finding, type Item } from './check.ts';
-import { PICK_SIGNOFF_STAGES } from './stages.ts';
-import { commentEntryFinding, commentSource } from './comment-record.ts';
-import { type JsonObject } from './templates.ts';
-import {
-  type InterviewPicksAct, type VerifiedInterviewPick, type DecodedReviewAct, type ReviewVerdictAct, type DraftReviewVerdictAct,
-  meshReviewVerdict, reviewActStill, interviewFeedbackRoute,
-  isDraftReviewVerdict, type FetchedReviewAct, commentMeshAct, commentChestAct,
-  object, sha, id, file, failure,
-} from './review-act-model.ts';
-import { isDiscardReceipt, validateDiscardReceipt } from './review-act-withdrawal.ts';
-import { decodeReviewAct } from './review-act-decode.ts';
+import { jobHash } from './job-outbox.ts';
+import { draftPackageIdentity } from './job-publication.ts';
+import { isRiggingDraftAct, partsCarryAmendment } from './parts-act.ts';
+import { PARTS_CLI_RECEIPT, partsReceiptDraftId } from './parts-verdict-record.ts';
+import { Refusal, refuse } from './refusal.ts';
 import { checkDerivedPickSignoffs } from './review-act-answer-binding.ts';
-import { foldedTarget, matchesStillEvidence } from './review-act-verdict-binding.ts';
-import { receiptKind, unambiguousActJson } from './review-act-receipt.ts';
+import { checkCommentReceipt } from './review-act-comment-receipt.ts';
+import { decodeReviewAct } from './review-act-decode.ts';
 import {
-  reviewActVerdict, reviewFeedbackComment, assertMeshActCorrections, assertCommentMeshCorrections,
-  reviewStillEvidence, draftReviewStillEvidence, reviewActBy, retainedActBy, checkpointActSignoff, reviewActSignoff,
-  partsVerdictSignoff, rigVerdictSignoff, SIGNOFF_TARGET_KINDS, signoffActVersion, isRecordDirectionSignoff,
-  signoffActIdentity,
+  SIGNOFF_TARGET_KINDS, checkpointActSignoff, isRecordDirectionSignoff, partsVerdictSignoff, retainedActBy,
+  reviewActSignoff, reviewFeedbackComment, signoffActIdentity, signoffActVersion,
 } from './review-act-evidence.ts';
+import { checkInterviewReceipt } from './review-act-interview-receipt.ts';
+import {
+  type DecodedReviewAct, type FetchedReviewAct, type InterviewPicksAct, type VerifiedInterviewPick,
+  failure, file, id, isDraftReviewVerdict, object, sha,
+} from './review-act-model.ts';
+import { receiptKind, unambiguousActJson } from './review-act-receipt.ts';
+import { checkDraftVerdictBinding, checkNumberedVerdictBinding } from './review-act-verdict-receipt.ts';
+import { isDiscardReceipt, validateDiscardReceipt } from './review-act-withdrawal.ts';
+import { PICK_SIGNOFF_STAGES } from './stages.ts';
+import { type JsonObject } from './templates.ts';
 
 export type { CommentOnlyAct } from './comment-record.ts';
 export {
@@ -107,40 +103,7 @@ export function reviewActFindings(project: JsonObject, warnings?: Finding[], rou
         failure('REVIEW_ACT_LEDGER_INVALID', 'receipt shape or bytes hash is invalid', entryKind);
       }
       if (entry.kind === 'comments') {
-        const act = decodeReviewAct(entry.bytes, 'comments');
-        if (!unambiguousActJson(entry.bytes)) failure('REVIEW_ACT_INVALID', 'act is not a JSON object', 'comments');
-        if (entry.jobId !== act.jobId || entry.actId !== act.actId) failure('REVIEW_ACT_LEDGER_INVALID', 'receipt identity differs from its act', 'comments');
-        const key = JSON.stringify([act.jobId, act.actId]);
-        if (seen.has(key)) failure('REVIEW_ACT_REPLAY_CONFLICT', 'duplicate act receipt', 'comments');
-        seen.add(key);
-        const comments = asArray(project.comments);
-        const at = Number.isSafeInteger(entry.comment) && Number(entry.comment) >= 0 ? comments[Number(entry.comment)] : undefined;
-        if (Object.keys(entry).some(field => !['schema', 'kind', 'jobId', 'actId', 'bytes', 'sha256', 'comment', 'bust_config'].includes(field))
-          || !object(at) || asArray(project.comments).filter(object).filter(row => row.source === commentSource(act)).length !== 1) {
-          failure('REVIEW_ACT_LEDGER_INVALID', 'comment receipt must name exactly one comments[] entry made from its act', 'comments');
-        }
-        const problem = commentEntryFinding(at as JsonObject, act, reviewActBy(act));
-        if (problem) failure('REVIEW_ACT_LEDGER_INVALID', `comments[${String(entry.comment)}]: ${problem}`, 'comments');
-        if (Object.hasOwn(entry, 'bust_config')) {
-          const chest = commentChestAct(act);
-          if (!chest || !file(entry.bust_config) || !bustConfigPath(entry.bust_config.path)) {
-            failure('REVIEW_ACT_LEDGER_INVALID', 'comment working bust config must record an editable path and its pre-edit SHA-256', 'comments');
-          }
-          const selector = chest.source.selector;
-          if (selector.kind === 'current') {
-            if (!editableBustConfigPath(entry.bust_config.path)) {
-              failure('REVIEW_ACT_LEDGER_INVALID', 'current rig bust config must be outside the output trees', 'comments');
-            }
-          } else {
-            const version = asArray(project.versions).filter(isObject)
-              .find(row => row.kind === 'rig' && row.n === selector.version);
-            if (!version || entry.bust_config.sha256 !== frozenBustConfigHash(version)) {
-              failure('REVIEW_ACT_LEDGER_INVALID', 'comment working bust config binding differs from the rig registration', 'comments');
-            }
-          }
-        }
-        const mesh = commentMeshAct(act);
-        if (mesh) assertCommentMeshCorrections(project, mesh);
+        checkCommentReceipt(project, entry, seen);
         return;
       }
       const act = decodeReviewAct(entry.bytes, entryKind ?? 'review-verdict');
@@ -164,7 +127,6 @@ export function reviewActFindings(project: JsonObject, warnings?: Finding[], rou
       seen.add(key);
       if (act.kind === 'parts-verdict') {
         if (entry.draft_id !== act.source.selector.id || !file(entry.evidence) || entry.evidence.sha256 !== entry.sha256) failure('REVIEW_ACT_LEDGER_INVALID', 'parts receipt target differs from its act', 'parts-verdict');
-        // Older separate approvals have no folded mapping and keep their original route.
         const source = `review act ${act.jobId}/${act.actId}`;
         const named = asArray(project.signoffs).filter(object).filter(row => row.source === source);
         const amendment = entry.signoff_amendment;
@@ -214,7 +176,6 @@ export function reviewActFindings(project: JsonObject, warnings?: Finding[], rou
         const signoff = Number.isSafeInteger(entry.signoff) && Number(entry.signoff) >= 0 ? signoffs[Number(entry.signoff)] : undefined;
         const displayed = act.source.plan.steps.find(step => step.id === act.value.planStepId);
         const expected = checkpointActSignoff(act, byFor(act, object(signoff) ? signoff.by : undefined));
-        // This act must name a single source-bound checkpoint signoff.
         const matchingSources = signoffs.filter(row => object(row) && row.source === expected.source);
         if (matchingSources.length !== 1 || act.value.outcome !== 'pass' || act.value.checkpointId !== act.value.planStepId || entry.checkpoint !== act.value.planStepId
           || entry.version_hash !== displayed?.hash || !object(signoff) || signoff.checkpoint !== act.value.planStepId
@@ -237,8 +198,7 @@ export function reviewActFindings(project: JsonObject, warnings?: Finding[], rou
         if (entry.stage !== act.value.stage || entry.version_hash !== jobHash(JSON.stringify(signoffActIdentity(act))) || recorded.length !== 1
           || Object.entries(expected).some(([key, value]) => recorded[0]![key] !== value)
           || recordDirection && (typeof entry.verdict !== 'string' || target?.verdict !== entry.verdict)
-          // A target stage's signature belongs to the version the person was shown.
-          || act.value.stage in SIGNOFF_TARGET_KINDS && (target === null || shown === null || target.version !== shown)) {
+          || Object.hasOwn(SIGNOFF_TARGET_KINDS, act.value.stage) && (target === null || shown === null || target.version !== shown)) {
           failure('REVIEW_ACT_LEDGER_INVALID', 'recorded signoff differs from the immutable act', 'signoff');
         }
         return;
@@ -258,114 +218,4 @@ export function reviewActFindings(project: JsonObject, warnings?: Finding[], rou
   });
   checkDerivedPickSignoffs(project, ownerPickActs, PICK_SIGNOFF_STAGES, add);
   return findings;
-}
-
-function checkInterviewReceipt(entry: JsonObject, act: InterviewPicksAct, path: string,
-  findItem: (question: string) => Pick<Item, 'raw' | 'record'> | undefined,
-  byFor: (act: InterviewPicksAct, recorded: unknown) => string,
-  ownerPickActs: Map<string, InterviewPicksAct>, warnings?: Finding[],
-  routedAnswerWarnings?: Finding[], verifiedPicks?: VerifiedInterviewPick[],
-): void {
-  const route = interviewFeedbackRoute(act);
-  const hasRoute = Object.hasOwn(entry, 'feedback_route');
-  if (hasRoute && (route === undefined || !isDeepStrictEqual(entry.feedback_route, route))) {
-    failure('REVIEW_FEEDBACK_ROUTE_INVALID', 'feedback_route must match the question and all ordered comments, including their anchors, from the retained interview act and be absent for an answer without comments', 'interview-picks');
-  }
-  const item = findItem(act.value.questionId);
-  const retained = item ? [item.raw, ...asArray(item.record.history)].filter(object) : [];
-  const matches = (answer: JsonObject) => answer.at === act.at && object(answer.choice)
-    && jobHash(JSON.stringify(answer.choice)) === entry.version_hash;
-  const answer = retained.find(matches);
-  const choice = object(answer?.choice) ? answer.choice : null;
-  const picks = choice && Array.isArray(choice.picks) ? choice.picks : [];
-  if (entry.question !== act.value.questionId || !answer || answer.by !== byFor(act, answer.by)
-    || !choice || !object(choice.set) || choice.set.sha256 !== act.source.optionSet.sha256
-    || (choice.note ?? '') !== act.value.note || !isDeepStrictEqual(picks.map(raw => object(raw)
-      ? { itemId: raw.ask, optionId: raw.option_id, otherText: raw.other_text ?? null } : null), act.value.selections)) {
-    failure('REVIEW_ACT_LEDGER_INVALID', 'recorded interview answer differs from the immutable act', 'interview-picks');
-  }
-  if (route && !hasRoute) {
-    const count = route.comments.length;
-    warnings?.push({ code: 'REVIEW_ANSWER_COMMENTS_UNROUTED', path, message: `project.json.${path}: ${count} owner comment${count === 1 ? '' : 's'} on interview answer ${route.question} retained, not routed; read them in ${path}.bytes (value.comments) and preserve the receipt` });
-  } else if (route && routedAnswerWarnings) {
-    for (const [commentIndex, { order, text, anchor }] of route.comments.entries()) {
-      const commentPath = `${path}.feedback_route.comments[${commentIndex}]`;
-      const anchorText = anchor === undefined ? '' : `\nAnchor: ${JSON.stringify(anchor)}`;
-      routedAnswerWarnings.push({ code: 'REVIEW_ANSWER_COMMENT_ROUTED', path: commentPath,
-        message: `project.json.${commentPath}: interview answer ${route.question}, owner comment ${order}\n${text}${anchorText}` });
-    }
-  }
-  ownerPickActs.set(JSON.stringify([act.jobId, act.actId]), act);
-  verifiedPicks?.push({ act, path, answers: retained.filter(matches), route: hasRoute ? route : undefined });
-}
-
-function checkDraftVerdictBinding(project: JsonObject, entry: JsonObject, act: DraftReviewVerdictAct,
-  byFor: (act: ReviewVerdictAct, recorded: unknown) => string,
-): void {
-  const id = act.source.selector.id;
-  const by = byFor(act, object(entry.verdict) ? entry.verdict.by : undefined);
-  const draft = asArray(project.drafts).filter(object).filter(row => row.id === id);
-  const still = entry.evidence === undefined ? undefined : draftReviewStillEvidence(act);
-  if (entry.kind !== 'review-verdict' || entry.draft_id !== id || draft.length !== 1 || entry.version !== undefined || entry.signoff !== undefined
-    || asArray(project.signoffs).filter(object).some(row => row.source === `review act ${act.jobId}/${act.actId}`)
-    || entry.version_hash !== jobHash(`${JSON.stringify(draft[0], null, 2)}\n`)
-    || !isDeepStrictEqual(entry.verdict, reviewActVerdict(act, by)) || !file(entry.painting)
-    || entry.evidence !== undefined && !isDeepStrictEqual(entry.evidence, still)
-    || !isDeepStrictEqual(eligibleRigDraftModel(draft[0]), act.source.model)) {
-    failure('REVIEW_ACT_LEDGER_INVALID', 'recorded draft verdict differs from its immutable act and reviewed draft');
-  }
-  if (act.schema === JOB_MESH_EDITS_ACT_SCHEMA) assertMeshActCorrections(project, act, by);
-}
-
-function checkNumberedVerdictBinding(project: JsonObject, entry: JsonObject,
-  act: Exclude<ReviewVerdictAct, DraftReviewVerdictAct>, targets: Set<string>,
-  byFor: (act: ReviewVerdictAct, recorded: unknown) => string,
-): void {
-  const selector = act.source.selector;
-  if (!Number.isSafeInteger(entry.verdict) || Number(entry.verdict) < 0
-    || (selector?.kind !== 'rig' && selector?.kind !== 'post') || entry.version !== selector.version) {
-    failure('REVIEW_ACT_LEDGER_INVALID', 'verdict receipt target is invalid');
-  }
-  const target = JSON.stringify([entry.version, entry.verdict]);
-  if (targets.has(target)) failure('REVIEW_ACT_LEDGER_INVALID', 'multiple receipts point to one verdict');
-  targets.add(target);
-  const versions = asArray(project.versions).filter(object).filter(version => version.n === selector.version);
-  const version = versions[0];
-  const verdict = asArray(version?.verdicts)[Number(entry.verdict)];
-  const by = byFor(act, object(verdict) ? verdict.by : undefined);
-  if (!isDeepStrictEqual(verdict, reviewActVerdict(act, by))) failure('REVIEW_ACT_LEDGER_INVALID', 'recorded verdict differs from the immutable act');
-  if (versions.length !== 1 || version.kind !== selector.kind
-    || selector.kind === 'post' && version.rig_version !== undefined && version.rig_version !== selector.rigVersion) {
-    failure('REVIEW_ACT_LEDGER_INVALID', 'verdict receipt target is invalid');
-  }
-  if (act.schema === JOB_CHEST_LANDMARKS_ACT_SCHEMA) {
-    if (!file(entry.bust_config) || !bustConfigPath(entry.bust_config.path)
-      || entry.bust_config.sha256 !== frozenBustConfigHash(version)) {
-      failure('REVIEW_ACT_LEDGER_INVALID', 'working bust config binding differs from the rig registration or does not name an editable path');
-    }
-  }
-  const meshAct = meshReviewVerdict(act);
-  if (meshAct) assertMeshActCorrections(project, meshAct, by);
-  const expectedSignoff = rigVerdictSignoff(act);
-  const namedSignoffs = asArray(project.signoffs).filter(object).filter(row => row.source === expectedSignoff.source);
-  if (entry.signoff !== undefined || namedSignoffs.length > 0) {
-    const signoff = Number.isSafeInteger(entry.signoff) && Number(entry.signoff) >= 0 ? asArray(project.signoffs)[Number(entry.signoff)] : null;
-    const versionIndex = asArray(project.versions).indexOf(version);
-    const binding = foldedTarget(version, versionIndex);
-    if (act.value.stage !== 'rig-review' || act.value.verdict !== 'approved' || act.source.selector?.kind !== 'rig'
-      || !object(signoff) || namedSignoffs.length !== 1 || namedSignoffs[0] !== signoff
-      || Object.entries(rigVerdictSignoff(act, byFor(act, signoff.by))).some(([key, value]) => signoff[key] !== value)
-      || !object(signoff.target) || signoff.target.version !== entry.version
-      || binding === null || !isDeepStrictEqual(signoff.target, { version: entry.version,
-        verdict: `versions[${versionIndex}].verdicts[${entry.verdict}]`, ...binding })) {
-      failure('REVIEW_ACT_LEDGER_INVALID', 'folded rig signature differs from its approved verdict');
-    }
-  }
-  // Old receipts can omit this field. A recorded empty list denotes a deduplicated still.
-  if (entry.added_evidence === undefined) return;
-  const still = reviewActStill(act);
-  const expected = still === null ? undefined : reviewStillEvidence(`evidence/v${entry.version}`, still);
-  if (!matchesStillEvidence(version, entry.added_evidence, expected)) {
-    failure('REVIEW_ACT_LEDGER_INVALID', 'recorded still differs from the immutable act');
-  }
 }

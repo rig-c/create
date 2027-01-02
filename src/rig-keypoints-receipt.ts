@@ -4,6 +4,7 @@ import { readFileSync } from './check-reads.ts';
 import { isObject, type Finding } from './check.ts';
 import { literalFile } from './choices.ts';
 import { sha256 } from './current.ts';
+import { decodeRecordJson } from './record-json.ts';
 import { refuse } from './refusal.ts';
 import { boundPathExclusion } from './structure.ts';
 import type { Json, JsonObject } from './templates.ts';
@@ -57,7 +58,7 @@ function validate(dir: string, receiptPath: string, keypointsPath: string, confi
     return mismatch(`${PATH}.receipt`, `${receiptPath} is missing, unreadable or differs from the recorded receipt SHA-256`);
   }
   let report: Json;
-  try { report = JSON.parse(bytes.toString('utf8')) as Json; }
+  try { report = decodeRecordJson(bytes); }
   catch { return invalid(`${PATH}.receipt`, `${receiptPath} is not valid JSON`); }
   if (!isObject(report) || typeof report.spec !== 'string') {
     return invalid(`${PATH}.receipt`, `${receiptPath} has no string spec`);

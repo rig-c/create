@@ -48,7 +48,7 @@ export function unmetChecks(report: JsonObject): UnmetCheck[] {
   // The producer's own status: FAIL when a declared max_px is exceeded or cannot be read; REPORTED (no limit) and absent are met.
   const exposure = report[SOURCE_EXPOSURE_ID];
   if (exposure !== undefined) {
-    if (!isObject(exposure) || !EXPOSURE_STATUSES.includes(String(exposure.status))) throw Error(`invalid ${SOURCE_EXPOSURE_ID} status`);
+    if (!isObject(exposure) || typeof exposure.status !== 'string' || !EXPOSURE_STATUSES.includes(exposure.status)) throw Error(`invalid ${SOURCE_EXPOSURE_ID} status`);
     if (exposure.status === 'FAIL') unmet.push({ kind: 'exposure', id: SOURCE_EXPOSURE_ID, status: 'FAIL' });
   }
   return unmet;

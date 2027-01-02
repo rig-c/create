@@ -1,214 +1,51 @@
 /** Correction inventory reads retained producer evidence; it never applies a patch or builds a rig. */
-import { type PartImageIdentity } from './edited-part-inputs.ts';
-import { retainedReviewRead, reviewReadLegacy, reviewSessionSource, selectedReviewFeedback, ReviewReadError } from './review-read.ts';
-import { configInputBindings, configInputsLegacy } from './config-inputs.ts';
-import { CURRENT_DIRECTION_PATH } from './current-direction.ts';
-import { DIRECTION_CORRECTION_SPEC, directionPatchLegacyFinding } from './direction.ts';
-import { posix } from 'node:path';
 import { isDeepStrictEqual as equal } from 'node:util';
 import { asArray, collectItems, collectSignoffs, interpretProjectStage, isObject, loadCollection, type Ctx, type Finding } from './check.ts';
-import { collectReopens, liveSignoff, reopenTime } from './reopen.ts';
 import { collectAmendments } from './amend.ts';
-import { RunRecordError, validateRunRecord } from './run-record.ts';
+import { correctionApplied, validateApplied } from './corrections-applied.ts';
+import { correctionApprovalFindings, correctionIsLive, correctionsAdopted, pendingMeshDeltaRevision, versionBuiltMeshDelta } from './corrections-approval.ts';
+import { draftHandoffFiles, rigHandoffFiles } from './corrections-handoff.ts';
+import {
+  CORRECTIONS_SPEC, CORRECTION_STAGES, DESCRIBED_DIRECTION_SINCE, CorrectionError, bindings, closed,
+  correctionFinding, date, draftRecord, fail, isLegacyCorrectionIdentity, sameHash, text,
+  validateCorrectionIdentity, versionRecord,
+} from './corrections-identity.ts';
+import { partImageResolvingDraft, validatePartImageArtifact, checkUnrecordedPartRepaints } from './corrections-images.ts';
+import { meshDeltaSuccessor, meshDeltaTargets, meshReceiptChain, versionUsesMeshDelta } from './corrections-mesh.ts';
+import { CORRECTION_VIEW_STAMP, readCorrectionRow, validateApiArtifact } from './corrections-record.ts';
+import { CURRENT_DIRECTION_PATH } from './current-direction.ts';
+import { DIRECTION_CORRECTION_SPEC, directionPatchLegacyFinding } from './direction.ts';
+import { type PartImageIdentity } from './edited-part-inputs.ts';
+import { collectReopens, liveSignoff } from './reopen.ts';
+import { ReviewReadError, retainedReviewRead, reviewReadLegacy } from './review-read.ts';
 import { stageIndex } from './stages.ts';
 import type { Json, JsonObject } from './templates.ts';
-import { reviewConfigInputs, reviewHandoffInputs } from './review-package.ts';
-import { CORRECTIONS_SPEC, DESCRIBED_DIRECTION_SINCE, CORRECTION_STAGES, PRODUCER_CHECK_STATUSES, hex, text, date, closed, CorrectionError, fail, correctionFinding, isLegacyCorrectionIdentity, correctionFile, versionRecord, draftRecord, bindings, sameHash, validateCorrectionIdentity } from './corrections-identity.ts';
-import { draftPartBinding, validatePartImageArtifact, partImageResolvingDraft, checkUnrecordedPartRepaints } from './corrections-images.ts';
-import { validateAppliedReport } from './corrections-reports.ts';
-import { draftHandoffFiles, rigHandoffFiles } from './corrections-handoff.ts';
-import { meshDeltaTargets, meshDeltaSuccessor, meshReceiptChain, versionUsesMeshDelta } from './corrections-mesh.ts';
-import { CORRECTION_VIEW_STAMP, readCorrectionRow, validateApiArtifact } from './corrections-record.ts';
 
 export { feedbackPackageInput } from './corrections-handoff.ts';
 export { meshDeltaKey } from './corrections-mesh.ts';
 export { CORRECTION_VIEW_STAMP } from './corrections-record.ts';
-export { CORRECTIONS_SPEC, CORRECTION_SPEC, DESCRIBED_DIRECTION_SINCE, CORRECTION_STAGES, correctionCheckCoverage, correctionHash, CorrectionError, correctionFinding, isLegacyCorrectionIdentity, correctionBytes, correctionBinding, correctionFile, correctionJson, validateCorrectionPatch, versionRecord, currentDirectionIdentity, validateCurrentDirectionIdentity, validateCorrectionIdentity } from './corrections-identity.ts';
+export {
+  CORRECTIONS_SPEC, CORRECTION_SPEC, DESCRIBED_DIRECTION_SINCE, CORRECTION_STAGES, correctionCheckCoverage,
+  correctionHash, CorrectionError, correctionFinding, isLegacyCorrectionIdentity, correctionBytes,
+  correctionBinding, correctionFile, correctionJson, validateCorrectionPatch, versionRecord,
+  currentDirectionIdentity, validateCurrentDirectionIdentity, validateCorrectionIdentity,
+} from './corrections-identity.ts';
 export { draftPartBinding, validatePartImageArtifact, partImageResolvingDraft, checkUnrecordedPartRepaints } from './corrections-images.ts';
 export { CORRECTION_LEGACY_VIEW_SINCE } from './correction-legacy-view.ts';
+export { correctionApplied, correctionsAdopted, correctionIsLive, pendingMeshDeltaRevision, correctionApprovalFindings };
+export { draftHandoffFiles, rigHandoffFiles };
 
 function identityTime(project: JsonObject, v: JsonObject): number {
   if (v.kind === 'current.direction') return date(v.at);
   return v.kind === 'rig' || v.kind === 'post' ? date(versionRecord(project, v.n).at) : v.kind === 'draft' ? date(draftRecord(project, v.id).at) : -Infinity;
 }
+
 function changed(a: JsonObject, b: JsonObject): boolean {
   const inventory = (v: JsonObject): Json[] => bindings(v.kind === 'draft' && isObject(v.parts) ? v.parts.files : v.files).map(f => f.sha256).sort();
   if (a.kind === 'parts' || b.kind === 'parts') return !equal(inventory(a), inventory(b));
   // A part-image draft identity binds no model (null); its parts inventory alone says whether the draft changed.
   if (a.kind === 'draft' && b.kind === 'draft') return (a.model !== null && b.model !== null && !sameHash(a.model, b.model)) || !equal(inventory(a), inventory(b));
   return !sameHash(a.model, b.model);
-}
-export function correctionApplied(dir: string, artifact: JsonObject): { feedback: JsonObject; item: JsonObject; applied: JsonObject } {
-  const binding = artifact.feedback;
-  if (!isObject(binding) || !closed(binding, ['file', 'item_id']) || !text(binding.item_id)) return fail('CORRECTION_APPLIED_INVALID', 'feedback requires file and item_id');
-  let feedback: JsonObject;
-  try { feedback = retainedReviewRead(dir, artifact.review_read, binding.file); }
-  catch (error) { if (error instanceof ReviewReadError) return fail(error.code,error.message); throw error; }
-  const matches = selectedReviewFeedback(feedback, binding.item_id as string);
-  const item = matches[0];
-  if (reviewSessionSource(feedback) === null || matches.length !== 1 || !isObject(item) || !text(item.summary) || !isObject(item.context) || !isObject(item.context.applied)) return fail('CORRECTION_APPLIED_INVALID', 'expected one session feedback item with context.applied');
-  const applied = item.context.applied;
-  validateAppliedReport(applied);
-  return { feedback, item, applied };
-}
-function validateApplied(dir: string, project: JsonObject, record: JsonObject, artifact: JsonObject, on: JsonObject, warnings: Finding[], path: string): void {
-  const { feedback, item, applied } = correctionApplied(dir, artifact);
-  if (record.verbatim !== item.summary || record.by !== 'user') fail('CORRECTION_APPLIED_INVALID', 'made human fields must retain summary and by:user');
-  if (!isObject(on.config) || on.config.sha256 !== applied.configHash || !isObject(on.model)) fail('CORRECTION_APPLIED_INVALID', 'Apply does not bind source config/model');
-  const reviewed = feedback.reviewedSource as JsonObject;
-  const handoff = reviewed.handoff;
-  if (!isObject(reviewed.rig) || reviewed.rig.sha256 !== on.model.sha256 || reviewed.motion !== null || !isObject(handoff) || !sameHash(handoff.config, on.config) || !Array.isArray(handoff.files) || !Array.isArray(handoff.missing) || handoff.missing.length !== 0) fail('CORRECTION_APPLIED_INVALID', 'feedback reviewed source/handoff differs');
-  const requireNamed = (named: JsonObject[], files: JsonObject[], from = ''): void => {
-    for (const input of named) {
-      const matches = files.filter(f => f.path === input.path);
-      if (matches.length && (!hex(input.sha256) || matches.length !== 1 || matches[0]!.sha256 !== input.sha256)) fail('CORRECTION_APPLIED_INVALID', `config-named input ${String(input.path)} has an altered hash`);
-      if (!matches.length) {
-        const reason = `config-named input ${String(input.path)} is missing from handoff${from}`;
-        if (!configInputsLegacy(record.at)) fail('CORRECTION_APPLIED_INVALID', reason);
-        warnings.push(correctionFinding('CORRECTION_APPLIED_INVALID', path, `${reason}; legacy input omission`));
-      }
-    }
-  };
-  if (on.kind === 'rig') {
-    const version = versionRecord(project, on.n);
-    const pkg = version.review_package as JsonObject;
-    const packageIssue = (reason: string, at: unknown): void => {
-      if (!configInputsLegacy(at)) fail('CORRECTION_APPLIED_INVALID', reason);
-      warnings.push(correctionFinding('CORRECTION_APPLIED_INVALID', path, reason));
-    };
-    const named = reviewConfigInputs(pkg, dir, Number(on.n), name => packageIssue(`config-named input ${name} is missing from source package`, version.at), error => packageIssue(error.message, record.at));
-    const inputs = reviewHandoffInputs(pkg, dir, Number(on.n), named);
-    const files = rigHandoffFiles(handoff.files);
-    requireNamed(named.filter(f => hex(f.sha256)), files);
-    for (const input of named.filter(f => !hex(f.sha256))) if (files.some(f => f.path === input.path)) fail('CORRECTION_APPLIED_INVALID', `config-named input ${String(input.path)} has no frozen package hash`);
-    const required = inputs.filter(f => !named.some(n => n.path === f.path));
-    if (files.length !== handoff.files.length || !required.every(f => files.some(h => h.path === f.path && h.sha256 === f.sha256)) || !files.every(h => inputs.some(f => f.path === h.path && f.sha256 === h.sha256)) || new Set(files.map(f => f.path)).size !== files.length) fail('CORRECTION_APPLIED_INVALID', 'feedback input inventory differs from source package');
-  } else if (on.kind === 'draft') {
-    const draft = draftRecord(project, on.id);
-    const named = configInputBindings(dir, String((draft.config as JsonObject).path), true, error => {
-      if (!configInputsLegacy(record.at)) fail('CORRECTION_APPLIED_INVALID', error.message);
-      warnings.push(correctionFinding('CORRECTION_APPLIED_INVALID', path, error.message));
-    }).map(input => {
-      // A missing directory input names its directory; its binding is the receipt that stands for it.
-      const bound = bindings(draft.config_inputs).find(f => f.path === input.path || f.directory === input.path);
-      if (bound && input.sha256 === null) return bound;
-      return input;
-    });
-    for (const input of bindings(draft.config_inputs)) {
-      if (!named.some(f => f.path === input.path && f.sha256 === input.sha256)) fail('CORRECTION_APPLIED_INVALID', `config-named input ${String(input.path)} differs from draft binding`);
-    }
-    const { base, files } = draftHandoffFiles(artifact, handoff.files);
-    requireNamed(named, files, ` (handoff paths read relative to package ${base})`);
-    const expected = [draft.config, ...bindings(isObject(draft.parts) ? draft.parts.files : undefined), ...bindings(draft.files), ...named];
-    const required = expected.filter(x => isObject(x) && (x === draft.config || String(x.path).endsWith('/parts.json') || String(x.path).includes('/parts/') || /\/(rig|motion|mesh_report)\.json$/.test(String(x.path))));
-    if (!required.every(x=>files.some(f=>sameHash(x,f))) || !files.every(f => expected.some(x => sameHash(x, f)))) fail('CORRECTION_APPLIED_INVALID', 'draft handoff contains foreign inputs');
-  } else fail('CORRECTION_APPLIED_INVALID', 'config patch Apply requires rig or reviewed draft');
-  const summary = applied.check;
-  if (artifact.state === 'applied-and-checked') {
-    if (!isObject(summary) || summary.schema !== 'rig-review-check-summary/1' || summary.pass !== true || summary.exitCode !== 0 || summary.gate !== true || !text(summary.line) || !isObject(summary.bars) || (summary.source !== undefined && (typeof summary.source !== 'string' || !['remesh', 'retune', 'check'].includes(summary.source)))) fail('CORRECTION_APPLIED_INVALID', 'claimed checked Apply lacks a passing producer check summary');
-    const bars = summary.bars as JsonObject;
-    for (const [name, status] of Object.entries(bars)) {
-      if (status === 'FAIL' || typeof status !== 'string' || !PRODUCER_CHECK_STATUSES.has(status)) fail('CORRECTION_APPLIED_INVALID', `check bar ${name} has invalid status ${String(status)}`);
-    }
-    if (!Object.values(bars).includes('PASS')) fail('CORRECTION_APPLIED_INVALID', `check bars ${Object.keys(bars).join(', ') || '(empty)'} contain no PASS bar`);
-    // parts 2.16.0 src/check.ts:3069–3071 prints coverage's skipped names.
-    // Report-only SKIPs need not appear there, so compare only names the line supplies.
-    const coverage = /\b\d+ of \d+ bar\(s\) measured, \d+ skipped \(([^)]*)\)/.exec(String(summary.line));
-    for (const name of coverage?.[1]?.split(', ') ?? []) {
-      if (Object.hasOwn(bars, name) && bars[name] === 'PASS') fail('CORRECTION_APPLIED_INVALID', `check bar ${name} is PASS but the producer line names it skipped`);
-    }
-    if (!isObject(record.outcome) || !sameHash(record.outcome.model, { sha256: applied.modelHash })) fail('CORRECTION_OUTCOME', 'checked Apply outcome differs from applied.modelHash');
-  }
-}
-
-export function correctionsAdopted(project: JsonObject): boolean { return isObject(project.corrections_contract) && project.corrections_contract.schema === CORRECTIONS_SPEC; }
-export function correctionIsLive(project: JsonObject, r: JsonObject): boolean {
-  return date(r.at) > reopenTime(collectReopens(project, []), String(r.stage));
-}
-
-function versionBuiltMeshDelta(dir: string, version: JsonObject): boolean {
-  const registration = version.registration;
-  const runs = isObject(registration) ? bindings(registration.runs) : [];
-  const source = runs.find(run => run.spec === 'rigc-run/1')?.source;
-  if (!isObject(source) || !text(source.path) || !hex(source.sha256)) return false;
-  const root = `outputs/v${String(version.n)}/out`;
-  const outputs = new Map(bindings(version.outputs).map(row => [row.path, row.sha256]));
-  const rig = outputs.get(`${root}/rig/rig.json`);
-  const motion = outputs.get(`${root}/rig/motion.json`);
-  const model = outputs.get(`${root}/check/build/skeleton.model.json`);
-  if (!hex(rig) || !hex(motion) || !hex(model)) return false;
-  try {
-    const { spec, record } = validateRunRecord(correctionFile(dir, { path: source.path, sha256: source.sha256 }), source.path);
-    const inputs = bindings(record.inputs);
-    return spec === 'rigc-run/1'
-      && inputs.some(row => row.role === 'rig' && row.sha256 === rig)
-      && inputs.some(row => row.role === 'motion' && row.sha256 === motion)
-      && bindings(record.outputs).some(row => typeof row.path === 'string' && posix.basename(row.path) === 'skeleton.model.json' && row.sha256 === model);
-  } catch (error) {
-    if (error instanceof CorrectionError || error instanceof RunRecordError) return false;
-    throw error;
-  }
-}
-
-export function pendingMeshDeltaRevision(project: JsonObject): { sourceVersion: number; revision: string } | null {
-  for (const [sourceVersion, target] of meshDeltaTargets(project, correctionIsLive)) {
-    const successor = meshDeltaSuccessor(project, sourceVersion);
-    if (!successor || !versionUsesMeshDelta(successor, target)) return { sourceVersion, revision: target.revision };
-  }
-  return null;
-}
-
-export function correctionApprovalFindings(project: JsonObject, stage: string, signoff?: JsonObject): Finding[] {
-  const out: Finding[] = [];
-  if (!correctionsAdopted(project)) return out;
-  const records = bindings(project.corrections);
-  const relevant = records.filter(r => r.stage === stage && r.verdict !== 'withdrawn' && correctionIsLive(project, r) && date(r.at) >= date((project.corrections_contract as JsonObject).adopted_at));
-  if (stage === 'rig-review') {
-    for (const [n, target] of meshDeltaTargets(project, correctionIsLive)) {
-      const successor = meshDeltaSuccessor(project, n);
-      const registeredAt = successor && date(isObject(successor.registration) ? successor.registration.at : successor.at);
-      if (!successor || !versionUsesMeshDelta(successor, target) || signoff && registeredAt !== undefined && registeredAt > date(signoff.at)) {
-        out.push(correctionFinding('CORRECTION_PENDING', `corrections[${String(target.record.id)}]`, `register a new rig version using Parts revision ${target.revision} before approving rig-review`));
-      }
-    }
-  }
-  for (const r of relevant) {
-    if (isObject(r.artifact) && r.artifact.kind === 'direction-patch') continue;
-    const replacement = relevant.find(next => next.resolves === r.id && (next.outcome !== null || partImageResolvingDraft(project, next) !== null));
-    if (replacement) continue;
-    const path = `corrections[${String(r.id)}]`;
-    if (isObject(r.artifact) && r.artifact.kind === 'mesh-delta') continue;
-    if (isObject(r.artifact) && r.artifact.kind === 'part-image') {
-      const resolving = partImageResolvingDraft(project, r);
-      const resolvedAt = isObject(r.closure) ? date(r.closure.at) : resolving ? date(resolving.at) : Infinity;
-      if (!resolving || (signoff && resolvedAt > date(signoff.at))) {
-        out.push(correctionFinding('CORRECTION_PENDING', path, `resolve active correction before approving ${stage}`));
-        continue;
-      }
-      if (stage === 'parts-review' && signoff) {
-        const signedDraft = bindings(project.drafts).find(d => d.id === signoff.draft_id);
-        const signedPart = signedDraft ? draftPartBinding(signedDraft, String(r.artifact.part)) : null;
-        if (!signedDraft || (isObject(r.outcome) && r.outcome.id !== signoff.draft_id) || !signedPart || !isObject(r.artifact.after) || signedPart.sha256 !== r.artifact.after.sha256) {
-          out.push(correctionFinding('CORRECTION_OUTCOME', path, 'approved draft does not bind the repainted part image'));
-        }
-      }
-      continue;
-    }
-    if (!isObject(r.outcome) || signoff && (!isObject(r.closure) || date(r.closure.at) > date(signoff.at))) { out.push(correctionFinding('CORRECTION_PENDING', path, `resolve active correction before approving ${stage}`)); continue; }
-    if (stage === 'parts-review' && signoff) {
-      const outcome = r.outcome;
-      if (outcome.kind === 'draft' && outcome.id !== signoff.draft_id) out.push(correctionFinding('CORRECTION_OUTCOME', path, 'approved draft is not the corrected draft'));
-      else if (outcome.kind === 'parts') {
-        const draft = bindings(project.drafts).find(d => d.id === signoff.draft_id);
-        if (!draft || !isObject(draft.parts) || !equal(bindings(draft.parts.files).map(f => f.sha256).sort(), bindings(outcome.files).map(f => f.sha256).sort())) out.push(correctionFinding('CORRECTION_OUTCOME', path, 'approved draft does not use corrected parts'));
-      }
-    }
-    if (stage === 'direction-review' && signoff && isObject(signoff.target) && signoff.target.subject === 'current.direction'
-      && isObject(r.on) && r.on.kind === 'current.direction' && signoff.target.record_sha256 === r.on.record_sha256) {
-      out.push(correctionFinding('CORRECTION_OUTCOME', path, 'approved current.direction is the uncorrected source'));
-    }
-  }
-  return out;
 }
 
 function checkPendingLegacyView(record: JsonObject, on: JsonObject, path: string, warnings: Finding[]): void {
@@ -278,8 +115,8 @@ export function checkCorrections(
       if (legacyRead) warnings.push(correctionFinding('REVIEW_READ_LEGACY', path, 'historical correction has no CLI response receipt; preserve history and capture new results through Review feedback'));
       if (legacyRead) validateApiArtifact(record, art, on, true);
       if (apiArtifact && !legacyRead) {
-        try { retainedReviewRead(dir,art.review_read,art.kind === 'unsupported' ? asArray(art.files)[0] : isObject(art.feedback) ? art.feedback.file : undefined); }
-        catch(error) { if(error instanceof ReviewReadError) fail(error.code,error.message); throw error; }
+        try { retainedReviewRead(dir, art.review_read, art.kind === 'unsupported' ? asArray(art.files)[0] : isObject(art.feedback) ? art.feedback.file : undefined); }
+        catch (error) { if (error instanceof ReviewReadError) fail(error.code, error.message); throw error; }
       }
       if (record.path === 'described') {
         if (!closed(art, ['kind']) || art.kind !== 'description') fail('CORRECTION_MALFORMED', 'described artifact is description');
@@ -296,8 +133,7 @@ export function checkCorrections(
           if (art.feedback !== null) {
             try { validateApplied(dir, project, record, art, on, warnings, path); }
             catch (error) { if (error instanceof CorrectionError) throw error; fail('CORRECTION_APPLIED_INVALID', `config-named inputs unreadable: ${error instanceof Error ? error.message : String(error)}`); }
-          }
-          else fail('CORRECTION_APPLIED_INVALID', 'missing preview patch or checked session');
+          } else fail('CORRECTION_APPLIED_INVALID', 'missing preview patch or checked session');
           if (record.outcome !== null && art.state !== 'applied-and-checked') fail('CORRECTION_APPLIED_INVALID', 'pending preview cannot claim completed outcome');
         }
       }
@@ -322,10 +158,9 @@ export function checkCorrections(
           if (!isObject(origin) || origin.source_version !== on.n || !equal(origin.applied, applied) || !isObject(art.feedback) || !equal(origin.feedback, art.feedback.file) || origin.feedback_id !== art.feedback.item_id) fail('CORRECTION_OUTCOME', 'result version must preserve the same review_origin');
         }
       } else if (record.closure !== undefined) fail('CORRECTION_MALFORMED', 'open record cannot carry closure');
-      // Complete stored rows keep normal validation. The writer dates a new closure or first receipt.
-      // checkUnrecordedPartRepaints still checks the use of withdrawn after bytes.
       if (record.outcome !== null || record.verdict === 'withdrawn' || !correctionIsLive(project, record)) continue;
-      const replacement = bindings(project.corrections).some(r => r.resolves === record.id && r.verdict !== 'withdrawn' && (r.outcome !== null || partImageResolvingDraft(project, r) !== null) && correctionIsLive(project, r));
+      const replacement = bindings(project.corrections).some(r => r.resolves === record.id && r.verdict !== 'withdrawn'
+        && ((r.outcome !== undefined && r.outcome !== null) || partImageResolvingDraft(project, r) !== null) && correctionIsLive(project, r));
       if (replacement) continue;
       if (partImage) {
         if (partImageResolvingDraft(project, record)) continue;
@@ -349,14 +184,21 @@ export function checkCorrections(
   }
   checkUnrecordedPartRepaints(dir, project, refusals, warnings);
   const reopens = collectReopens(project, []);
-  for (const signoff of collectSignoffs(project, []).filter(s => s.checkpoint === null && liveSignoff(reopens, s.stage, s.at))) {
+  const signoffs = collectSignoffs(project, []);
+  const pushUnique = (findings: readonly Finding[]): void => {
+    for (const f of findings) {
+      if (!refusals.some(x => x.code === f.code && x.path === f.path)) refusals.push(f);
+    }
+  };
+  for (const signoff of signoffs.filter(s => s.checkpoint === null && liveSignoff(reopens, s.stage, s.at))) {
     if (!CORRECTION_STAGES.includes(signoff.stage) || !isObject(contract) || signoff.at <= date(contract.adopted_at)) continue;
-    refusals.push(...correctionApprovalFindings(project, signoff.stage, signoff.record));
+    pushUnique(correctionApprovalFindings(project, signoff.stage, signoff.record));
   }
   for (const version of bindings(project.versions)) for (const verdict of bindings(version.verdicts)) {
-    if (verdict.verdict === 'accepted' && CORRECTION_STAGES.includes(String(verdict.review)) && liveSignoff(reopens, String(verdict.review), date(verdict.at)) && isObject(contract) && date(verdict.at) > date(contract.adopted_at)) refusals.push(...correctionApprovalFindings(project, String(verdict.review), verdict));
+    if (verdict.verdict === 'accepted' && CORRECTION_STAGES.includes(String(verdict.review)) && liveSignoff(reopens, String(verdict.review), date(verdict.at)) && isObject(contract) && date(verdict.at) > date(contract.adopted_at)) {
+      pushUnique(correctionApprovalFindings(project, String(verdict.review), verdict));
+    }
   }
-  // Accepted verdicts and downstream stages also cannot use an unresolved current correction.
   const amendments = collectAmendments(project, []);
   const items = ctx.items ?? collectItems(project, { collection: loadCollection(dir, project) });
   const phase = interpretProjectStage(project, items) ?? String(project.stage);
@@ -364,9 +206,9 @@ export function checkCorrections(
   for (const stage of CORRECTION_STAGES) {
     const accepted = bindings(project.versions).some(v => bindings(v.verdicts).some(d => d.review === stage && d.verdict === 'accepted' && date(d.at) > date(isObject(contract) ? contract.adopted_at : undefined) && liveSignoff(reopens, stage, date(d.at))));
     const awaitsReapproval = amendments.some(a => stageIndex(a.stage) <= stageIndex(stage))
-      && !collectSignoffs(project, []).some(s => s.stage === stage && s.checkpoint === null && liveSignoff(reopens, stage, s.at));
+      && !signoffs.some(s => s.stage === stage && s.checkpoint === null && liveSignoff(reopens, stage, s.at));
     if (accepted || (phaseIndex > stageIndex(stage) && !awaitsReapproval)) {
-      for (const f of correctionApprovalFindings(project, stage)) if (!refusals.some(x => x.code === f.code && x.path === f.path)) refusals.push(f);
+      pushUnique(correctionApprovalFindings(project, stage));
     }
   }
 }

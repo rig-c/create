@@ -9,7 +9,7 @@ export const REVIEW_REFUSED_JOB_PATH = /[\\:%?#]/;
 export function isPublicationPath(path: string): boolean {
   return Boolean(path) && path.length <= 4096
     && path.split('/').every(piece => piece && piece !== '.' && piece !== '..')
-    && !REVIEW_REFUSED_JOB_PATH.test(path) && !/[\x00-\x1f\x7f]/.test(path);
+    && !REVIEW_REFUSED_JOB_PATH.test(path) && !/[\x00-\x1f\x7f]/.test(path) && !/[\uD800-\uDFFF]/u.test(path);
 }
 
 export function assertPublicationPath(path: string): void {

@@ -12,7 +12,7 @@ import { checkDrafts } from '../src/drafts.ts';
 import { checkFixLedger, FIX_LEDGER_REPORT_SPEC } from '../src/fix-ledger.ts';
 import { assertRequestedRig } from '../src/job-host.ts';
 import { recordedPartsVerdict } from '../src/parts-verdict-record.ts';
-import { handoffCommand } from '../src/review.ts';
+import { handoffCommand } from '../src/review-handoff.ts';
 import { checkSignoffTarget } from '../src/signoff-target.ts';
 import { structureSnapshotCommand } from '../src/structure-snapshot.ts';
 import type { JsonObject } from '../src/templates.ts';

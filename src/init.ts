@@ -27,8 +27,8 @@ export const TRACKED_EMPTY_DIRS = ['inputs/references', 'evidence'] as const;
 import { FALLBACK_IDENTITY, gitIdentityArgs } from './git-identity.ts';
 export { FALLBACK_IDENTITY, gitIdentityArgs };
 
-/** Folders git ignores (docs/PROJECT.md: not tracked). Created empty. */
-export const IGNORED_DIRS = ['derived', 'outputs', 'scratch'] as const;
+import { IGNORED_DIRS } from './ignored-dirs.ts';
+export { IGNORED_DIRS };
 
 export const GITIGNORE = ['/derived/', ...OUTPUTS_IGNORE, '/scratch/', 'node_modules/', `/${JOB_BINDING_FILE}`, `/${JOB_OUTBOX_DIRECTORY}/`, ''].join('\n');
 

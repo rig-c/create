@@ -5,7 +5,7 @@ import { EXAMPLE_NOW } from '../scripts/example-time.ts';
 import { checkProject } from '../src/check.ts';
 import { nextProject } from '../src/next.ts';
 import { advanceCommand } from '../src/progress-writers.ts';
-import { handoffCommand } from '../src/review.ts';
+import { handoffCommand } from '../src/review-handoff.ts';
 import { shellWord } from '../src/shell-word.ts';
 import { directionPublicationMove, withPublishedCurrentDirection } from './current-direction-publication-fixture.ts';
 import { arr, obj } from './fixtures.ts';

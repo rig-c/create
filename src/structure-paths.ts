@@ -49,7 +49,7 @@ function structuralExclusion(ignored: readonly string[], dir: string, path: stri
 /** Preserve the specific Git exclusion for literal paths, with structural rules as fallback. */
 export function pathExclusion(ignored: readonly string[], dir: string, path: string, options?: BoundPathOptions): string | undefined {
   const reason = structuralExclusion(ignored, dir, path, options);
-  if (reason === 'non-literal project-relative path') return reason;
+  if (reason === 'non-literal project-relative path' || reason === 'path outside project' || reason === 'unresolvable project path') return reason;
   return gitExcludedSources(dir, [path]).get(path) ?? reason;
 }
 

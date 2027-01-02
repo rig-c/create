@@ -5,7 +5,7 @@ import { EXAMPLE_NOW } from '../scripts/example-time.ts';
 import { jobHash } from '../src/job-outbox.ts';
 import { prepareDraftManifest, readPublished } from '../src/job-publication.ts';
 import { nextProject } from '../src/next.ts';
-import { handoff } from '../src/review.ts';
+import { handoff } from '../src/review-handoff.ts';
 import { arr, fixture, obj } from './fixtures.ts';
 import { tempDir } from './helpers.ts';
 

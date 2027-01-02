@@ -6,7 +6,7 @@
  */
 import { currentPartsManifestHash } from './current-assembly.ts';
 import { assertDraftHasRig, draftRigRequired, isAssembleOnlyDraft } from './draft-layout.ts';
-import { IGNORED_DIRS } from './init.ts';
+import { IGNORED_DIRS } from './ignored-dirs.ts';
 import { acquireBoundJobWrite } from './job-writer.ts';
 import { REOPEN_RESTART_OWNER_CHAT_SINCE, ownerChatAuthorityFinding } from './owner-chat.ts';
 import { assertCleanProjectStep, commitToolWrite } from './project-step-commit.ts';

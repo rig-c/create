@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { EXAMPLE_NOW } from '../scripts/example-time.ts';
 import { checkProject } from '../src/check.ts';
 import { MOTION_SEAMS_INVENTORY, MOTION_SEAMS_REPORT, MOTION_SEAMS_UNMEASURED } from '../src/direction-motion-seams.ts';
-import { handoffCommand } from '../src/review.ts';
+import { handoffCommand } from '../src/review-handoff.ts';
 import { arr, obj } from './fixtures.ts';
 import {
   reportPaths, directionRoot, composeFrom, bundle, seamCutoff, missingSeams, read, save, workedProject,

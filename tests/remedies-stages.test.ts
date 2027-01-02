@@ -12,7 +12,7 @@ import { Refusal } from '../src/refusal.ts';
 import { decodeReviewAct } from '../src/review-act.ts';
 import { nextProject } from '../src/next.ts';
 import { plantLegacyReopen } from './fixtures.ts';
-import { HANDOFF_HELP } from '../src/review.ts';
+import { HANDOFF_HELP } from '../src/review-handoff.ts';
 import { depthPlanFindings } from '../src/rig-version.ts';
 import { signoffCommand } from '../src/signoff.ts';
 import type { JsonObject } from '../src/templates.ts';

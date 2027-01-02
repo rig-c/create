@@ -26,7 +26,7 @@ import { DERIVED_HELP, derivedCommand } from './prepared-inputs.ts';
 import { PROGRESS_HELP, advanceCommand, stepStatusCommand } from './progress-writers.ts';
 import { RECORD_HELP, recordCommand } from './record.ts';
 import { RESTART_HELP, restartCommand } from './restart.ts';
-import { HANDOFF_HELP, handoffCommand } from './review.ts';
+import { HANDOFF_HELP, handoffCommand } from './review-handoff.ts';
 import { SCENE_HELP, sceneCommand } from './scene-writers.ts';
 import { SIGNOFF_HELP, signoffCommand } from './signoff.ts';
 import { SPLIT_CAPTIONS_HELP, splitCaptionsCommand } from './split-captions.ts';

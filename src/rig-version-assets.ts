@@ -6,7 +6,7 @@ import { isObject } from './review-versions.ts';
 import { pointerValue, setPointerValue, type NormalizedAdapterRow } from './rig-version-assets-adapter.ts';
 import { absolute, isPathString, literal, isValidAdaptedTarget } from './rig-version-assets-paths.ts';
 import { collectDeclaredConfigAssets, type AssetRefSpec } from './rig-version-assets-refs.ts';
-import { structurePathIsIgnored } from './structure.ts';
+import { structurePathIsIgnored } from './structure-bound-paths.ts';
 import type { Json, JsonObject } from './templates.ts';
 
 export { checkPortable, parsePathAdapter, pointerValue, setPointerValue, type NormalizedAdapterRow } from './rig-version-assets-adapter.ts';

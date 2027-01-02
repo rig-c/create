@@ -3,7 +3,8 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { listCandidateActs } from '../src/candidate-runtime.ts';
-import { checkReviews, handoff, readVersions, type ReviewCtx } from '../src/review.ts';
+import { checkReviews, readVersions, type ReviewCtx } from '../src/review.ts';
+import { handoff } from '../src/review-handoff.ts';
 import { acceptsStructureDelta, retainedCurrentPartsStructure, STRUCTURE_SCHEMA, structureDelta } from '../src/structure.ts';
 import { tempDir } from './helpers.ts';
 

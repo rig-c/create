@@ -9,7 +9,7 @@ import { DIRECTION_MOTION_SEAMS_SINCE } from '../src/current-direction.ts';
 import { MOTION_SEAMS_INVENTORY, MOTION_SEAMS_REPORT, MOTION_SEAMS_UNMEASURED } from '../src/direction-motion-seams.ts';
 import { advanceCommand } from '../src/progress-writers.ts';
 import { recordCommand } from '../src/record.ts';
-import { handoffCommand } from '../src/review.ts';
+import { handoffCommand } from '../src/review-handoff.ts';
 import type { JsonObject } from '../src/templates.ts';
 import { withPublishedCurrentDirection } from './current-direction-publication-fixture.ts';
 import { arr, obj } from './fixtures.ts';

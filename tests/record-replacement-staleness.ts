@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { checkProject } from '../src/check.ts';
 import { sha256 } from '../src/current.ts';
 import { nextCommand, type NextReport } from '../src/next.ts';
-import { handoff } from '../src/review.ts';
+import { handoff } from '../src/review-handoff.ts';
 import { treeDigest } from './helpers.ts';
 import { NEXT, PARTS } from './record-replacement-fixtures.ts';
 

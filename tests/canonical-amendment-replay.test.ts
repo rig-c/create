@@ -6,7 +6,7 @@ import { amendCommand } from '../src/amend-writer.ts';
 import { sha256 } from '../src/current.ts';
 import { formatNext, nextProject } from '../src/next.ts';
 import { advanceCommand } from '../src/progress-writers.ts';
-import { handoff } from '../src/review.ts';
+import { handoff } from '../src/review-handoff.ts';
 import { shellWord } from '../src/shell-word.ts';
 import type { JsonObject } from '../src/templates.ts';
 import { arr, obj } from './fixtures.ts';

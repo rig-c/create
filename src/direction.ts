@@ -15,7 +15,7 @@ import { checkEntry } from './provenance.ts';
 import { collectReopens, liveSignoff } from './reopen.ts';
 import { latestAccepted, readVersions } from './review.ts';
 import { stepHash } from './step-hash.ts';
-import { structurePathIsIgnored } from './structure.ts';
+import { structurePathIsIgnored } from './structure-bound-paths.ts';
 import type { Json, JsonObject } from './templates.ts';
 import {
   closed, DIRECTION_SCENE_SPEC, DIRECTION_SPEC, DirectionError, directionContract, directionFail,

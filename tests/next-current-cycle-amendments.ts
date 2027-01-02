@@ -6,7 +6,7 @@ import { amendCommand } from '../src/amend-writer.ts';
 import { asArray, checkProject } from '../src/check.ts';
 import { nextProject } from '../src/next.ts';
 import { recordCommand } from '../src/record.ts';
-import { handoff } from '../src/review.ts';
+import { handoff } from '../src/review-handoff.ts';
 import type { JsonObject } from '../src/templates.ts';
 import { obj } from './fixtures.ts';
 import { tempDir, type Run } from './helpers.ts';

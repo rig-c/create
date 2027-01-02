@@ -20,7 +20,7 @@ import { DERIVED_HELP } from './prepared-inputs.ts';
 import { PROGRESS_HELP } from './progress-writers.ts';
 import { RECORD_HELP } from './record.ts';
 import { RESTART_HELP } from './restart.ts';
-import { HANDOFF_HELP } from './review.ts';
+import { HANDOFF_HELP } from './review-handoff.ts';
 import { SCENE_HELP } from './scene-writers.ts';
 import { SIGNOFF_HELP } from './signoff.ts';
 import { SPLIT_CAPTIONS_HELP } from './split-captions.ts';

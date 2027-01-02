@@ -8,7 +8,8 @@ import {
 import type { CommandResult } from './command-result.ts';
 import { toolSubject } from './history-subjects.ts';
 import { commitToolWrite } from './project-step-commit.ts';
-import { adoptedOutputBindings, adoptedRigConfigBinding, resolveAdoptSource, wasNumberedRigAccepted } from './record-adopt.ts';
+import { resolveAdoptSource } from './record-adopt.ts';
+import { adoptedOutputBindings, adoptedRigConfigBinding, wasNumberedRigAccepted } from './record-adopt-bindings.ts';
 import { writeRecord } from './record-input.ts';
 import { refuse } from './refusal.ts';
 import { retainedReviewConfigInputHashes } from './review-package.ts';

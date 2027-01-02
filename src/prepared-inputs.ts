@@ -13,7 +13,7 @@ import { toolSubject } from './history-subjects.ts';
 import { assertCleanProjectStep, commitToolWrite } from './project-step-commit.ts';
 import { refuse, USAGE_EXIT } from './refusal.ts';
 import { assertNotScratchBinding } from './scratch-bindings.ts';
-import { trackableBoundPaths } from './structure.ts';
+import { trackableBoundPaths } from './structure-bound-paths.ts';
 import type { Json, JsonObject } from './templates.ts';
 import { eligibleBoundPaths } from './writer-commit-paths.ts';
 import { nonempty, hex, hash, memberPath, joinMember, inside, underFolder, DERIVED_RUN_MISSING_LAYERS, verifySourceFiles, checkRunEntry } from './prepared-inputs-run.ts';

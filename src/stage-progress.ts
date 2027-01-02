@@ -111,12 +111,8 @@ export function checkPausedStage(
   }
 }
 
-export const CURRENT_PAUSE_SINCE = '2026-11-28T00:00:00Z';
-
-export function isUnsignedCurrentPauseEntry(entry: JsonObject, currentPath: boolean): boolean {
-  return currentPath && entry.stage === PAUSED_STAGE && entry.signoff === null
-    && Date.parse(String(entry.at)) >= Date.parse(CURRENT_PAUSE_SINCE);
-}
+import { CURRENT_PAUSE_SINCE, isUnsignedCurrentPauseEntry } from './stage-progress-pause.ts';
+export { CURRENT_PAUSE_SINCE, isUnsignedCurrentPauseEntry };
 
 export function checkPauses(ctx: Ctx): void {
   checkRecordPauses(ctx.project, ctx.refusals, (stage, entry) => entry.order === PROJECT_STAGE_ORDER

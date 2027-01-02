@@ -1,7 +1,7 @@
 import { derivedPlanFields } from './derived-plan.ts';
 import { effectiveBar } from './plan-bar-amendments.ts';
 import { recordedPartsVerdict, recordedPartsFinding } from './parts-verdict-record.ts';
-import { isUnsignedCurrentPause } from './stage-progress.ts';
+import { isUnsignedCurrentPauseEntry } from './stage-progress-pause.ts';
 import { isCurrentPartsSignoff, signoffTargetFormat } from './signoff-target.ts';
 import { liveRecordedSignoff, stepLapseEvents } from './amend.ts';
 import { basename } from 'node:path';
@@ -169,7 +169,7 @@ export function checkStages(ctx: Ctx): void {
     }
   }
   const pause = asArray(ctx.project.pauses).at(-1);
-  if (ctx.stage === PAUSED_STAGE && !(isObject(pause) && isUnsignedCurrentPause(ctx, pause))
+  if (ctx.stage === PAUSED_STAGE && !(isObject(pause) && isUnsignedCurrentPauseEntry(pause, isCurrentPathProject({ ...ctx.project, stage: pause.from_stage }, ctx.items)))
     && !ctx.signoffs.some((s) => s.stage === PAUSED_STAGE)) {
     ctx.refusals.push({ code: 'PAUSED_UNSIGNED', path: 'stage', message: 'stage is paused without a current pause entry or a paused sign-off; restore the pause history' });
   }

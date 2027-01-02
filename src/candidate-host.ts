@@ -5,15 +5,8 @@ import { privateJson, writePrivateJson } from './job-outbox.ts';
 import { observeCandidateSubmit } from './candidate-submit.ts';
 import { refuse } from './refusal.ts';
 
-const FINGERPRINT = 'rig-create/candidate-review/1';
-const BINDING_FILE = 'host.json';
-
-function candidateHostOptions(path: string, reviewer: JobReviewerBinding) {
-  return {
-    root: join(path, 'package'), stateDir: join(path, 'state'), fingerprint: FINGERPRINT,
-    reviewer,
-  };
-}
+import { CANDIDATE_HOST_BINDING_FILE as BINDING_FILE, candidateHostBinding, candidateHostOptions } from './candidate-host-binding.ts';
+export { candidateHostBinding };
 
 async function startCandidateListener(path: string, reviewer: JobReviewerBinding): Promise<JobOwnerHost> {
   let host: JobOwnerHost | undefined;
@@ -45,20 +38,7 @@ export async function openCandidateHost(path: string, reviewer: JobReviewerBindi
   }
 }
 
-export function candidateHostBinding(path: string): JobHostReuseExpectation | undefined {
-  let expected: JobHostReuseExpectation;
-  try { expected = privateJson(join(path, BINDING_FILE)) as JobHostReuseExpectation; }
-  catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
-    throw error;
-  }
-  const nominal = candidateHostOptions(path, expected?.binding?.reviewer);
-  if (!expected?.binding || expected.binding.root !== nominal.root || expected.binding.stateDir !== nominal.stateDir
-    || expected.binding.fingerprint !== FINGERPRINT) {
-    refuse('JOB_BINDING_INVALID', 'scratch/candidates: restore the private candidate job binding before retiring the candidate');
-  }
-  return expected;
-}
+
 
 export async function attachCandidateHost(path: string, expected: JobHostReuseExpectation, recoverStopped = false): Promise<JobOwnerHost | undefined> {
   try {

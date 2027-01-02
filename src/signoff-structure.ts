@@ -1,6 +1,6 @@
 import { readFileSync } from './check-reads.ts';
 import { asArray, isObject, type Finding } from './check-context.ts';
-import { literalFile } from './choices.ts';
+import { literalFile } from './choices-files.ts';
 import { jobHash } from './job-outbox.ts';
 import { refuse } from './refusal.ts';
 import { canonicalProjectStage, hasStageOrder, STAGE_ORDER_SPEC, STAGE_VALUES } from './stages.ts';

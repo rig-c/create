@@ -1,5 +1,5 @@
 import { isDeepStrictEqual as equal } from 'node:util';
-import { asArray, isObject } from './check-context.ts';
+import { isObject } from './check-context.ts';
 import { collectItems, loadCollection } from './check-interview.ts';
 import { ChoiceError } from './choices.ts';
 import { sceneBinding, sceneBytes, SceneError } from './scene.ts';
@@ -20,13 +20,8 @@ export function hasKeyedCamera(scene: JsonObject): boolean {
     && Object.values(scene.camera.tracks).some(keys => Array.isArray(keys) && keys.length > 0);
 }
 
-function unwrapCompose(value: Json | undefined): JsonObject | undefined {
-  if (!isObject(value)) return undefined;
-  const raw = 'compose' in value && !('canvas' in value || 'plates' in value || 'order' in value || 'character' in value || 'idle_tracks' in value)
-    ? value.compose
-    : value;
-  return isObject(raw) ? raw : undefined;
-}
+import { answerCameraScenes, optionSetCameraScenes, unwrapCompose } from './camera-choice-scenes.ts';
+export { answerCameraScenes, optionSetCameraScenes };
 
 export function validateCameraSceneBinding(dir: string, path: string, binding: Json | undefined): CameraSceneBinding {
   const file = String(isObject(binding) ? binding.path : '(missing)');
@@ -77,32 +72,7 @@ export function validateOtherCameraFragments(dir: string, question: string, pick
   return bindings;
 }
 
-export function optionSetCameraScenes(set: JsonObject): Json[] {
-  if (set.question !== 'post_composition') return [];
-  const out: Json[] = [];
-  for (const ask of objects(set.asks)) {
-    for (const option of objects(ask.options)) {
-      const compose = isObject(option.fragment) && isObject(option.fragment.compose) ? option.fragment.compose : undefined;
-      if (compose?.camera_scene !== undefined) out.push(compose.camera_scene);
-    }
-  }
-  return out;
-}
 
-export function answerCameraScenes(answer: JsonObject): Json[] {
-  const out: Json[] = [];
-  const values: (Json | undefined)[] = [
-    answer.value,
-    isObject(answer.agent_decision) ? answer.agent_decision.value : undefined,
-    ...asArray(answer.additions).filter(isObject).map(add => add.value),
-    ...(isObject(answer.choice) ? asArray(answer.choice.picks).filter(isObject).map(pick => pick.other_fragment) : []),
-  ];
-  for (const candidate of values) {
-    const compose = unwrapCompose(candidate);
-    if (compose?.camera_scene !== undefined) out.push(compose.camera_scene);
-  }
-  return out;
-}
 
 export function cameraChoiceId(answer: JsonObject | undefined): string {
   const choice = answer?.choice;

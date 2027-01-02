@@ -1,5 +1,5 @@
 import { checkInputs } from './inputs.ts';
-import { pngDimensions } from './scene.ts';
+import { pngDimensions } from './scene-plates.ts';
 import { renameSync, rmSync, writeFileSync } from 'node:fs';
 import { lstatSync, realpathSync } from './check-reads.ts';
 import { join } from 'node:path';

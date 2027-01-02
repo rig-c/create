@@ -4,7 +4,7 @@ import {
   type JobChestLandmarksAct, type JobCommentPartsAnchor, type JobCommentsAct, type JobContextCommentsAct,
   type JobMeshEdit, type JobModelSourceBinding, type JobOptionSource, type JobRigStill, type RecordAct,
 } from '@rig-c/review/job-host';
-import { type BustWorkingConfig } from './review-bust.ts';
+import type { BustWorkingConfig } from './review-bust.ts';
 import { refuse } from './refusal.ts';
 import { type CommentOnlyAct } from './comment-record.ts';
 import { type JsonObject } from './templates.ts';

@@ -9,7 +9,8 @@ import { asArray, asString, isObject, readMembers } from './pins-check-members.t
 import { checkCollectionAnswers } from './pins-collection-answers.ts';
 import { currentPinMembers, shownCollectionVersion } from './pins-stored.ts';
 import { checkScratchBindings } from './scratch-bindings.ts';
-import { checkPausedStage, checkRecordPauses, isUnsignedCurrentPauseEntry } from './stage-progress.ts';
+import { checkPausedStage, checkRecordPauses } from './stage-progress.ts';
+import { isUnsignedCurrentPauseEntry } from './stage-progress-pause.ts';
 import { PAUSED_STAGE, hasStageOrder } from './stages.ts';
 import type { JsonObject } from './templates.ts';
 

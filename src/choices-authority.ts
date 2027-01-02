@@ -39,7 +39,7 @@ export function interviewPickTimeFinding(answer: JsonObject, set: JsonObject, pa
   }
   const publication = isObject(answer.choice) && isObject(answer.choice.publication) ? answer.choice.publication : undefined;
   const publishedAt = publication ? date(publication.published_at) : undefined;
-  if (publication && (!Number.isFinite(publishedAt) || saidAt < publishedAt!)) {
+  if (publication && publication.published_at !== undefined && (!Number.isFinite(publishedAt) || saidAt < publishedAt!)) {
     return { code: 'INTERVIEW_PICK_PREDATES_PUBLICATION', path: field,
       message: `${field}: ${String(answer.said_at)} precedes ${String(publication.published_at)} of cited Review publication ${String(publication.publication_id)}. Relay the owner's pick for that publication with the actual --said-at.` };
   }

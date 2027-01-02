@@ -128,7 +128,7 @@ function currentPartsOptionContext(project: JsonObject, at: number, dir?: string
 function numberedPartsOptionContext(project: JsonObject, at: number): JsonObject {
   const approval = latestPartsApproval(project, at);
   const draft = objects(project.drafts).find(d => d.id === approval?.draft_id);
-  if (!approval || !draft || !Number.isFinite(date(draft.at)) || date(draft.at) > at || !isObject(approval.evidence) || !isObject(approval.structure) || !isObject(draft.parts)) fail('INTERVIEW_OPTIONS_STALE', 'review and retain parts/structure before drafting rigging options');
+  if (!approval || !draft || (draft.at !== undefined && !Number.isFinite(date(draft.at))) || date(draft.at) > at || !isObject(approval.evidence) || !isObject(approval.structure) || !isObject(draft.parts)) fail('INTERVIEW_OPTIONS_STALE', 'review and retain parts/structure before drafting rigging options');
   return { kind: 'parts', accepted_parts: partsApprovalIdentity(approval)!, structure: approval.structure, draft_id: draft.id as Json, parts: draft.parts };
 }
 

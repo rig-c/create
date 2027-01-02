@@ -209,7 +209,7 @@ test('remedyForFinding preserves escaped pipes and prefers live 3-column catalog
   expect(remedyForFinding('OUTPUT_STALE', 'fallback')).toContain('record <kind>');
 });
 
-test('withRunnableNextCommands is idempotent when called twice', () => {
+test('withRunnableNextCommands renders pre-populated runnable_command entries with the supplied renderer', () => {
   const report: NextReport = {
     schema: 'rig-create/next@1',
     project_id: 'synthetic',
@@ -222,11 +222,12 @@ test('withRunnableNextCommands is idempotent when called twice', () => {
       role: 'agent',
       field: 'painting',
       awaits: 'painting',
-      command: 'rig-create next',
+      command: null,
+      runnable_command: 'rig-create next',
       act: 'check next',
     }],
   };
-  const render = (cmd: string) => `wrapped:${cmd}`;
+  const render = (cmd: string) => cmd.startsWith('wrapped:') ? cmd : `wrapped:${cmd}`;
   const once = withRunnableNextCommands(report, render) as NextReport;
   const twice = withRunnableNextCommands(once, render) as NextReport;
   expect(once.moves[0]?.runnable_command).toBe('wrapped:rig-create next');

@@ -130,8 +130,7 @@ export function formatNext(report: NextReport | NextCollectionReport, renderComm
 export function withRunnableNextCommands(report: NextReport | NextCollectionReport,
   render: (command: string) => string): NextReport | NextCollectionReport {
   const runnable = <T extends { command?: string | null; runnable_command?: string }>(entry: T): T => {
-    if (entry.runnable_command !== undefined) return entry;
-    const source = entry.command;
+    const source = entry.runnable_command ?? entry.command;
     if (source == null) return entry;
     const command = render(source);
     return command === entry.command ? entry : { ...entry, runnable_command: command };

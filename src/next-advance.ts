@@ -1,5 +1,5 @@
 import { advanceStepSnapshot } from './derived-plan.ts';
-import { literalFile } from './choices.ts';
+import { literalFile } from './choices-files.ts';
 import { existsSync, readFileSync } from './check-reads.ts';
 import { isCurrentProject } from './current.ts';
 import { retainAdvanceDirectionPublication } from './job-advance.ts';

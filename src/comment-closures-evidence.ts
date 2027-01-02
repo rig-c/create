@@ -1,5 +1,5 @@
 import { join, posix } from 'node:path';
-import { candidateHostBinding } from './candidate-host.ts';
+import { candidateHostBinding } from './candidate-host-binding.ts';
 import { CANDIDATE_PROOF_FILE, type CandidateProof } from './candidate-proof.ts';
 import { candidateBatchPaths, candidateOptionKey, CANDIDATE_STORAGE_PATH, readCandidateBatchIdentity } from './candidate-storage.ts';
 import { existsSync, lstatSync, readFileSync, realpathSync } from './check-reads.ts';

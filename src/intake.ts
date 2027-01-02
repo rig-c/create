@@ -3,8 +3,7 @@ import { renameSync, rmSync, writeFileSync } from 'node:fs';
 import { readFileSync } from './check-reads.ts';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { isDeepStrictEqual as equal } from 'node:util';
-import { asArray, isObject, type Finding, type Item } from './check-context.ts';
-import { classify } from './check-interview.ts';
+import { asArray, isObject, type Finding } from './check-context.ts';
 import { checkInterviewPickTime, choiceAdoption, literalFile, optionFile, selection, sha256, validateChoice, validateContext, validateSet } from './choices.ts';
 import { structurePathIsIgnored } from './structure-bound-paths.ts';
 import { readProject } from './feedback.ts';
@@ -19,20 +18,15 @@ import { eligibleBoundPaths } from './writer-commit-paths.ts';
 
 export const INTAKE_SPEC = 'rig-create/intake@1';
 export const PREFLIGHT_SPEC = 'rig-parts/head-crop-preflight/1';
-export const INTAKE_QUESTION = 'intake_suitability';
+import { INTAKE_QUESTION, intakeItem } from './intake-item.ts';
+export { INTAKE_QUESTION, intakeItem };
 export const INTAKE_NOTES = 'Colour-adjacent ground and ground enclosed between strands: known-not-predicted (two rounds of a model sweep on a pilot did not separate them). No threshold. Silhouette stepping, source-vs-final alpha classes, patchwork runs and versioned dark retention need post-assemble outputs and are excluded.';
 const text = (v: Json | undefined): v is string => typeof v === 'string' && v.trim() !== '' && !v.includes('\0') && !/[\uD800-\uDFFF]/u.test(v);
 const clock = (v: Json | undefined): number => parseStrictIsoClock(v);
 const count = (v: Json | undefined): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
 function invalid(why: string): never { throw Error(why); }
 
-/** Optional item for the explicit choice writers only, never global approval readers. */
-export function intakeItem(project: JsonObject): Item | undefined {
-  const intake = isObject(project.intake) ? project.intake : null;
-  const record = intake && isObject(intake.choice) ? intake.choice : null;
-  if (!record) return undefined;
-  return { id: INTAKE_QUESTION, kind: 'framing', path: 'intake.choice.answer', record, raw: record.answer ?? null, state: classify(record.answer, { collection: null }) };
-}
+
 
 export function intakeContext(project: JsonObject, at: number): JsonObject {
   const intake = isObject(project.intake) ? project.intake : {};

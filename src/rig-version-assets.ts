@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from './check-reads.ts';
-import { literalFile } from './choices.ts';
+import { literalFile } from './choices-files.ts';
 import { configInputReferences } from './config-inputs.ts';
 import { isObject } from './review-versions.ts';
 import { pointerValue, setPointerValue, type NormalizedAdapterRow } from './rig-version-assets-adapter.ts';

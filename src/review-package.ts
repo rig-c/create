@@ -6,7 +6,7 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 
 import { asArray, isObject, type Ctx } from './check-context.ts';
-import { literalFile } from './choices.ts';
+import { literalFile } from './choices-files.ts';
 import { refuse } from './refusal.ts';
 import { rigVersionDateFinding } from './rig-version-date.ts';
 import type { JsonObject } from './templates.ts';

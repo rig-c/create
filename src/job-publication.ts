@@ -4,7 +4,7 @@ import { type JobPublicationReader, type JobPublishedContext } from '@rig-c/revi
 import { checkpointEvidenceContext } from './checkpoint-evidence.ts';
 import { isDeepStrictEqual } from 'node:util';
 import { asArray, isObject, checkProject, type Finding } from './check.ts';
-import { pngDimensions } from './scene.ts';
+import { pngDimensions } from './scene-plates.ts';
 import { PARTS_CHECK_SPEC, partsCheckFindings } from './parts-check.ts';
 import { PAUSED_STAGE, PROJECT_STAGE_ORDER } from './stages.ts';
 import { checkDiffMap, diffStackCandidates, reportShape } from './diff-map.ts';

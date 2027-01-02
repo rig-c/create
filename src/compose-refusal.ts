@@ -3,7 +3,8 @@ import { sceneBinding } from './scene.ts';
 import type { Json, JsonObject } from './templates.ts';
 
 export const COMPOSE_REFUSAL_PATH = 'compose-refusal.json';
-export const RETAINED_COMPOSE_REFUSAL_SUFFIX = '.compose-refusal.json';
+import { RETAINED_COMPOSE_REFUSAL_SUFFIX } from './compose-refusal-suffix.ts';
+export { RETAINED_COMPOSE_REFUSAL_SUFFIX };
 const COMPOSE_REFUSAL_SPEC = 'rig-compose-refusal/1';
 
 export interface ComposeFinding {

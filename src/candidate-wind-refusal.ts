@@ -3,7 +3,7 @@ import { dirname, join } from 'node:path';
 import { PAINTING_IN_RIG_FILE } from '@rig-c/parts/src/parts.ts';
 import { adoptedComposeBuildMatches } from './adopted-compose.ts';
 import { isObject } from './check-context.ts';
-import { RETAINED_COMPOSE_REFUSAL_SUFFIX } from './compose-refusal.ts';
+import { RETAINED_COMPOSE_REFUSAL_SUFFIX } from './compose-refusal-suffix.ts';
 import { currentFileBinding, currentRigFileBinding, outputRoot, sha256 } from './current.ts';
 import { COMPOSE_CHECK_PATH, COMPOSE_MODEL_PATH } from './direction-loop-seam.ts';
 import { directionFail, directionJson, hex } from './direction.ts';

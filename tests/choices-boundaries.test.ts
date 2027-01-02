@@ -4,7 +4,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Ctx, Item } from '../src/check.ts';
 import {
-  CHOICE_SPEC, OPTIONS_SPEC, assembleFragments, checkChoices, optionFile, selection, sha256, validateContext, validateSet,
+  CHOICE_SPEC, OPTIONS_SPEC, assembleFragments, checkChoiceConstraints, checkChoices,
+  interviewPickTimeFinding, optionContextFiles, optionFile, postOptionRigWasReplaced,
+  refusalBaseline, selection, sha256, validateContext, validateSet,
 } from '../src/choices.ts';
 import { validateAnsweredContext } from '../src/choices-context.ts';
 import type { Json, JsonObject } from '../src/templates.ts';
@@ -173,4 +175,49 @@ test('sealed current-rig context keeps astral filenames and refuses unrepresenta
     expect(() => validateAnsweredContext(dir, {}, set(`specs/rig-${char}.json`), now))
       .toThrow(expect.objectContaining({ code: 'INTERVIEW_OPTIONS_STALE' }));
   }
+});
+
+test('boundary checks reject missing accepted_parts, sparse arrays, NaN clocks, and missing assembly/option bindings', () => {
+  expect(() => optionContextFiles({ kind: 'parts' })).toThrow(expect.objectContaining({ code: 'INTERVIEW_OPTIONS_STALE' }));
+
+  const sparseBaseline = new Array(1);
+  expect(() => refusalBaseline({ refusal_baseline: sparseBaseline as unknown as Json[] }))
+    .toThrow(expect.objectContaining({ code: 'INTERVIEW_CHOICE_INVALID' }));
+
+  const sparseAsks = new Array(2);
+  sparseAsks[0] = 'reference';
+  expect(() => validateSet({}, item, {
+    ...setWith(),
+    constraints: [{ asks: sparseAsks as unknown as Json[], allowed: [['keep', 'keep']] }],
+  })).toThrow(expect.objectContaining({ code: 'INTERVIEW_OPTIONS_INVALID' }));
+
+  const dir = scratch();
+  const first = bind(dir, 'first.png', 'immutable source');
+  const sparseFiles = new Array(2);
+  sparseFiles[0] = first;
+  expect(() => validateContext(dir, { inputs: [first] }, {
+    ...setWith(),
+    context: { kind: 'inputs', files: sparseFiles as unknown as Json[] },
+  }, now)).toThrow(expect.objectContaining({ code: 'INTERVIEW_OPTIONS_STALE' }));
+
+  expect(postOptionRigWasReplaced(dir, { current: { rig: { at: 'bad' } } }, {
+    ...setWith(), stage: 'post-interview', context: { kind: 'rig', rig_version: 1 },
+  }, { kind: 'current-rig', target: { subject: 'current.rig' } })).toBe(true);
+  expect(postOptionRigWasReplaced(dir, {}, {
+    ...setWith(), stage: 'post-interview', context: { kind: 'current-rig', target: 'bad' },
+  }, { kind: 'current-rig', target: { subject: 'current.rig' } })).toBe(true);
+
+  expect(interviewPickTimeFinding(
+    { source: 'owner chat, relayed', said_at: 'not-a-date' },
+    setWith(),
+    'interview.framing[reference].answer',
+  )).toEqual(expect.objectContaining({ code: 'INTERVIEW_PICK_PREDATES_OPTIONS' }));
+
+  expect(() => selection({ ...setWith(), assembly: null }, { spec: CHOICE_SPEC, picks: [pick] }))
+    .toThrow(expect.objectContaining({ code: 'INTERVIEW_OPTIONS_INVALID' }));
+  expect(() => checkChoiceConstraints({
+    ...setWith(),
+    constraints: [{ asks: ['reference', 'other_ask'], allowed: [['keep', 'wide']] }],
+  }, { spec: CHOICE_SPEC, picks: [pick] }, new Map([['reference', 1], ['other_ask', 2]])))
+    .toThrow(expect.objectContaining({ code: 'INTERVIEW_CHOICE_CONSTRAINT' }));
 });

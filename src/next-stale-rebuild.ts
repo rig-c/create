@@ -7,7 +7,7 @@ import { CURRENT_DIRECTION_PATH, DIRECTION_MOTION_SEAMS_SINCE } from './current-
 import { MOTION_SEAMS_REQUEST_SPEC } from './direction-motion-seams.ts';
 import { outputRoot, type CurrentKind } from './current.ts';
 import { directionJson } from './direction.ts';
-import type { NextMove } from './next.ts';
+import type { NextMove } from './next-report.ts';
 import { CURRENT_SCENE_PATH, CURRENT_SCENE_SPEC, partsSceneBuildPath, sceneBinding, sceneBytes } from './scene.ts';
 import type { JsonObject } from './templates.ts';
 import { type ShellWord, adoptedOutputPath, inDirectory, staleOutputReason } from './next-stale-output.ts';

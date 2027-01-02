@@ -14,7 +14,7 @@ import {
   matchesCurrentPartsAssembly,
   sha256,
 } from './current.ts';
-import type { NextMove } from './next.ts';
+import type { NextMove } from './next-report.ts';
 import { partsReplacementApi } from './record-replacement.ts';
 import { checkRigReport, parseRigCheckReport, RIG_CHECK_REPORT_FILE, RIG_CHECK_REPORT_SPEC } from './rig-check-report.ts';
 import { RunRecordError, validateRunRecord } from './run-record.ts';

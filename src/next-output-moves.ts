@@ -75,8 +75,9 @@ export function projectOutputMoves(state: NextProjectState, derived: NextReport,
     && currentAdvanceOutputFinding(dir, project, 'rig-review', report) === undefined;
   if (awaitingAmendedMotion) tiledIntent = undefined;
   // Any post answer newer than the recorded take supersedes it; the post done gate uses the same rule.
+  const directionAt = isObject(direction) ? Date.parse(String(direction.at)) : NaN;
   const supersededPostAnswer = currentPath && isObject(direction)
-    && postAnswerNewerThan(allItems, Date.parse(String(direction.at)));
+    && (!Number.isFinite(directionAt) || postAnswerNewerThan(allItems, directionAt));
   const needsDirection = direction === undefined || preCutoffDirection || supersededPostAnswer || stale('direction')
     || rebuild !== undefined;
   if (!inPost && composition && canReviseDirection && (needsDirection || reviseDirection)) tiledIntent = tiledDirectionIntent(dir, composition);

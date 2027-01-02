@@ -237,7 +237,7 @@ a plan step), written to `project.json`.
 | `STEP_APPEARANCE_REVIEW` | WARN on `plan.steps[<id>].bar`, including pending steps, for appearance wording without a numeric reading | Move the appearance item to the person's `rig-review` for `phase: "rig"` or `direction-review` for `phase: "post"` and attach measured step readings as context ([INTERVIEW.md](INTERVIEW.md#appearance-belongs-to-a-persons-review)) |
 
 The single exported phrase list, `APPEARANCE_IN_MOTION_PHRASES` in
-`src/check.ts`, is: `perceived jiggle`, `perceived motion`, `looks right in the
+`src/check-stage-plan-appearance.ts` (re-exported by `src/check.ts`), is: `perceived jiggle`, `perceived motion`, `looks right in the
 loop`, `looks right in loop`, `looks natural in motion`, `natural motion`,
 `smooth motion`, `visible at 1x`, `seen at 1x`. Matching ignores case and
 collapses whitespace, with word boundaries; one warning is emitted per bar.
@@ -950,7 +950,7 @@ are unchanged. No prepared files are silently registered or repaired.
 | `AGENT_BOUNCE_MALFORMED` | a history entry dated on or after `AGENT_BOUNCE_SINCE` has a `bounce` other than `{ cause: "agent", failed, bar, replacement }` with non-empty text | write what failed, the bar, and its replacement |
 
 The motion output finding refuses for current rows completed at or after
-`PLANNED_STEP_OUTPUTS_SINCE`, dated by the recorded `done` event. Earlier or
+`PLANNED_STEP_OUTPUTS_SINCE` (`2026-12-03T18:00:00Z`), dated by the recorded `done` event. Earlier or
 undated completions warn. When proposing an advance across the applicable
 boundary, the candidate move’s timestamp dates the requirement to finish the row
 and to retain the bound motion output, including after a reopen or replacement.
@@ -962,7 +962,7 @@ without a physics declaration. New explicit completions stamp
 event. Completed declared constraints are checked against their bound physics
 evidence regardless of date.
 
-From `ADVANCE_STALE_PARTS_SINCE`, a proposed motion → direction advance on
+From `ADVANCE_STALE_PARTS_SINCE` (`2026-12-04T04:00:00Z`), a proposed motion → direction advance on
 a compact plan reports `OUTPUT_STALE` at `current.parts` ahead of the
 dependent incomplete rows when the recorded canonical Parts are stale.
 Run `rig-create next` for the Parts assemble, check-parts and record chain.

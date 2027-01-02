@@ -62,3 +62,15 @@ test('next derivation and stale modules form an acyclic graph including type imp
   walk('next-stale.ts', []);
   expect([...visited].sort()).toEqual(files.sort());
 });
+
+test('no next-*.ts helper imports ./next.ts directly or via inline import type query', () => {
+  const allNextHelpers = readdirSync(src).filter(name => /^next-.*\.ts$/.test(name));
+  const offenders: string[] = [];
+  for (const file of allNextHelpers) {
+    const text = readFileSync(join(src, file), 'utf8');
+    if (/from\s+['"]\.\/next\.ts['"]|import\(\s*['"]\.\/next\.ts['"]\s*\)/.test(text)) {
+      offenders.push(file);
+    }
+  }
+  expect(offenders).toEqual([]);
+});

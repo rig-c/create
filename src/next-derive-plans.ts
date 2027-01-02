@@ -25,7 +25,7 @@ import type { JsonObject } from './templates.ts';
 import { CURRENT_POST_QUESTION, SECTIONLESS_POST_ITEMS } from './waypoints.ts';
 import { ACCEPTED_TURN_VALUES } from './rig-version.ts';
 import { missingPostPlanRows, POST_PLAN_ROWS } from './direction.ts';
-import type { NextMove } from './next.ts';
+import type { NextMove } from './next-report.ts';
 
 const DECISION_VALUE_SHAPES = new Map([
   ['rig_type', `a JSON string, one of ${RIG_TYPES.map(value => JSON.stringify(value)).join(', ')}`],

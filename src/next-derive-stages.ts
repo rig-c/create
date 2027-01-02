@@ -6,7 +6,7 @@ import { shellWord } from './job-acts.ts';
 import { pausedFrom } from './pause.ts';
 import { canonicalProjectStage, isOpenInterviewStage, PAUSED_STAGE } from './stages.ts';
 import type { JsonObject } from './templates.ts';
-import type { NextReport } from './next.ts';
+import type { NextReport } from './next-report.ts';
 import { NEEDS_DIRECTION_PUBLICATION, candidateAdvance, nextStageInOrder, previewAdvance, stagePlanMove } from './next-layers-parts.ts';
 import { interviewQuestionMoves } from './next-derive-questions.ts';
 import { stepPlanQuestions, interviewPlanMoves } from './next-derive-plans.ts';

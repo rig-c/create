@@ -73,7 +73,7 @@ export function finishProjectReport(state: NextProjectState, result: NextReport,
       command: `rig-create input add 'inputs/<painting-file>' ${shellWord(dir)} --origin '<origin>' --painting`,
       act: 'Copy the source painting into inputs/, replace <painting-file> with its filename, and replace <origin> with its actual source.',
     };
-    result = { ...result, moves: [move, ...result.moves], awaits: ['painting', ...result.awaits] };
+    result = { ...result, moves: [move, ...result.moves], awaits: [...new Set(['painting', ...result.awaits])] };
   }
   const hasForwardRoute = result.accepted || result.moves.length || result.awaits.length || result.refusals.length;
   const planStep = currentPath ? PLAN_STEPS.find(step => step === projectStage) : undefined;

@@ -5,7 +5,7 @@ import { lstatSync, readFileSync, realpathSync } from './check-reads.ts';
 import { asArray, isObject } from './check.ts';
 import { literalFile } from './choices.ts';
 import { isRunRecordFile, outputRoot, sha256, treeFiles, type CurrentKind } from './current.ts';
-import type { NextMove } from './next.ts';
+import type { NextMove } from './next-report.ts';
 import { validateRunRecord } from './run-record.ts';
 import type { Json, JsonObject } from './templates.ts';
 import { type ShellWord, inDirectory } from './next-stale-output.ts';

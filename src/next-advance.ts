@@ -13,7 +13,7 @@ import { openDirectionFeedback } from './feedback.ts';
 import { ADVANCE_ACCEPTED_DIRECTION_UNPUBLISHED, furthestStageSignoff, isSignoffIdentity, signoffIdentity } from './stage-progress.ts';
 import { advanceArrivalInterviewStage, canonicalProjectStage, currentStepPlan, hasStageOrder, HISTORICAL_STAGE_VALUES, LEGACY_STAGE_VALUES, PAUSED_STAGE, PROJECT_STAGE_ORDER, silentInterviewItems, SKIPPED_WHEN_NO_POST, STAGE_VALUES, stepCoveredByApproval, type PlanStep } from './stages.ts';
 import type { JsonObject } from './templates.ts';
-import type { NextMove } from './next.ts';
+import type { NextMove } from './next-report.ts';
 import { NEEDS_DIRECTION_PUBLICATION } from './next-move-commands.ts';
 
 export function candidateAdvance(

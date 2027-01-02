@@ -23,12 +23,31 @@ export function locateCheckSource(dir: string, candidate?: JsonObject): ProjectS
     : { failure: invalid('project.json', 'name a project directory with a valid UTF-8 path and no NUL') };
 }
 
-function hasJsonPrototype(value: Json): boolean {
+function hasJsonPrototype(value: Json, ancestors = new WeakSet<object>()): boolean {
   if (value === null || typeof value !== 'object') return true;
+  if (ancestors.has(value)) return false;
   const prototype: unknown = Object.getPrototypeOf(value);
   const ordinary = Array.isArray(value) ? prototype === Array.prototype
     : prototype === Object.prototype || prototype === null;
-  return ordinary && Object.values(value).every(hasJsonPrototype);
+  if (!ordinary) return false;
+  ancestors.add(value);
+  try {
+    if (Array.isArray(value)) {
+      for (let i = 0; i < value.length; i++) {
+        if (!Object.hasOwn(value, i)) return false;
+        const descriptor = Object.getOwnPropertyDescriptor(value, i);
+        if (!descriptor || !('value' in descriptor) || !hasJsonPrototype(descriptor.value as Json, ancestors)) return false;
+      }
+      return true;
+    }
+    for (const key of Object.keys(value)) {
+      const descriptor = Object.getOwnPropertyDescriptor(value, key);
+      if (!descriptor || !('value' in descriptor) || !hasJsonPrototype(descriptor.value as Json, ancestors)) return false;
+    }
+    return true;
+  } finally {
+    ancestors.delete(value);
+  }
 }
 
 export function readCheckSource(source: ProjectSource, trackIdentity: boolean): CheckedSource {
@@ -37,10 +56,11 @@ export function readCheckSource(source: ProjectSource, trackIdentity: boolean): 
     : { source: { failure: invalid('project.json', 'supply candidate objects and arrays without inherited record fields') } };
   const { file } = source;
   try {
-    const identity = trackIdentity ? lstatSync(file, { bigint: true }) : undefined;
-    if (identity && !identity.isFile()) {
+    const entry = lstatSync(file, { bigint: true });
+    if (!entry.isFile()) {
       return { source: { failure: invalid(file, 'restore project.json as a regular file without a symlink') } };
     }
+    const identity = trackIdentity ? entry : undefined;
     const bytes = readFileSync(file);
     const project = decodeRecordObject(bytes);
     if (hasRoundedInteger(bytes.toString('utf8'))) {

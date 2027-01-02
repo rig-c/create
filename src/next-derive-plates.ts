@@ -10,7 +10,7 @@ import { shellWord } from './job-acts.ts';
 import { matchesStageValues, STAGE_VALUES } from './stages.ts';
 import type { Json, JsonObject } from './templates.ts';
 import { currentScene, plateRegistration, sceneBytes, SceneError } from './scene.ts';
-import type { NextMove } from './next.ts';
+import type { NextMove } from './next-report.ts';
 import type { DerivationContext } from './next-derive-context.ts';
 
 const BACKGROUND_PLATE_MASK = ' The assembled figure mask needs the original painting on the same pixel grid. '

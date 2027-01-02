@@ -25,7 +25,7 @@ import type { Json, JsonObject } from './templates.ts';
 import { currentSceneRig, sceneBinding, sceneBytes, SceneError } from './scene.ts';
 import { DirectionError, directionJson, directionPath } from './direction.ts';
 import type { NextComment } from './comment-closures.ts';
-import type { NextMove } from './next.ts';
+import type { NextMove } from './next-report.ts';
 import { currentBuildMove, emptyPlacementMove, layersOutputMove, producerHashMatches, restoreRecordedLayersMove } from './next-layers-parts.ts';
 import { physicsChoiceMoves, candidateStepStatus } from './next-derive-plans.ts';
 import type { DerivationContext } from './next-derive-context.ts';

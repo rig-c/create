@@ -104,32 +104,58 @@ export function projectHeader<S extends string>(
 }
 
 /** Inspect relayed owner evidence and values that would silently become null on write. */
+function isSeparatelyCheckedOwnerChatPath(segments: readonly (string | number)[], value: JsonObject, isDiscardReceipt: (value: JsonObject) => boolean): boolean {
+  if (segments.length === 3 && value.from === 'picks'
+    && segments[0] === 'signoffs' && typeof segments[1] === 'number' && segments[2] === 'evidence') return true;
+  if (segments.length === 2 && typeof segments[1] === 'number') {
+    const head = segments[0];
+    if (head === 'reopens' || head === 'restarts' || head === 'amendments'
+      || head === 'feedback_withdrawals' || head === 'comment_closures') return true;
+    if (head === 'review_acts' && isDiscardReceipt(value)) return true;
+  }
+  return segments.length === 5 && segments[0] === 'interview' && segments[1] === 'step_plans'
+    && typeof segments[2] === 'number' && segments[3] === 'feedback' && typeof segments[4] === 'number';
+}
+
 export function checkRecordValues(
   project: JsonObject, refusals: RecordFinding[], isDiscardReceipt: (value: JsonObject) => boolean,
   ownerChatFinding: (value: JsonObject, path: string) => RecordFinding | undefined,
 ): void {
-  const visit = (value: Json | undefined, path: string): void => {
+  const ancestors = new WeakSet<object>();
+  const visit = (value: Json | undefined, path: string, segments: readonly (string | number)[]): void => {
     if (typeof value === 'number' && !Number.isFinite(value)) {
       refusals.push(invalid(path, 'replace the non-finite value with a finite JSON number'));
     } else if (Array.isArray(value)) {
-      for (let index = 0; index < value.length; index++) {
-        const itemPath = `${path}[${index}]`;
-        if (!Object.hasOwn(value, index)) refusals.push(invalid(itemPath, 'restore the missing array entry before writing'));
-        else visit(value[index], itemPath);
+      if (ancestors.has(value)) {
+        refusals.push(invalid(path, 'replace the circular reference with a JSON object or array'));
+        return;
+      }
+      ancestors.add(value);
+      try {
+        for (let index = 0; index < value.length; index++) {
+          const itemPath = `${path}[${index}]`;
+          if (!Object.hasOwn(value, index)) refusals.push(invalid(itemPath, 'restore the missing array entry before writing'));
+          else visit(value[index], itemPath, [...segments, index]);
+        }
+      } finally {
+        ancestors.delete(value);
       }
     } else if (isObject(value)) {
-      // These records validate their own relay fields, including any date-gated findings.
-      const checked = value.from === 'picks' && /^project\.json\.signoffs\[\d+\]\.evidence$/.test(path)
-        || /^project\.json\.(reopens|restarts)\[\d+\]$/.test(path)
-        || /^project\.json\.amendments\[\d+\]$/.test(path)
-        || /^project\.json\.feedback_withdrawals\[\d+\]$/.test(path)
-        || /^project\.json\.comment_closures\[\d+\]$/.test(path)
-        || /^project\.json\.interview\.step_plans\[\d+\]\.feedback\[\d+\]$/.test(path)
-        || /^project\.json\.review_acts\[\d+\]$/.test(path) && isDiscardReceipt(value);
-      const finding = checked ? undefined : ownerChatFinding(value, path);
-      if (finding) refusals.push(finding);
-      for (const [key, entry] of Object.entries(value)) visit(entry, `${path}.${key}`);
+      if (ancestors.has(value)) {
+        refusals.push(invalid(path, 'replace the circular reference with a JSON object or array'));
+        return;
+      }
+      ancestors.add(value);
+      try {
+        // These records validate their own relay fields, including any date-gated findings.
+        const checked = isSeparatelyCheckedOwnerChatPath(segments, value, isDiscardReceipt);
+        const finding = checked ? undefined : ownerChatFinding(value, path);
+        if (finding) refusals.push(finding);
+        for (const [key, entry] of Object.entries(value)) visit(entry, `${path}.${key}`, [...segments, key]);
+      } finally {
+        ancestors.delete(value);
+      }
     }
   };
-  visit(project, 'project.json');
+  visit(project, 'project.json', []);
 }

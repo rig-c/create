@@ -97,9 +97,10 @@ export function withPlanRepairs(state: NextProjectState, next: NextReport,
     }];
   });
   const repairs = [...answerRepairMoves, ...revisionMoves];
+  const awaits = [...new Set([...repairs.map(move => move.awaits), ...next.awaits, ...commentMoves.map(move => move.awaits)])];
   return repairs.length === 0 && commentMoves.length === 0 ? next : {
     ...next,
-    awaits: [...repairs.map(move => move.awaits), ...next.awaits, ...commentMoves.map(move => move.awaits)],
+    awaits,
     moves: [...repairs, ...next.moves, ...commentMoves],
   };
 }

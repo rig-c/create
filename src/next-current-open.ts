@@ -7,7 +7,7 @@ import { shellWord } from './job-acts.ts';
 import { type CurrentPublicationOutput } from './job-outbox.ts';
 import { ADVANCE_ACCEPTED_DIRECTION_UNPUBLISHED } from './stage-progress.ts';
 import type { Json, JsonObject } from './templates.ts';
-import type { NextMove } from './next.ts';
+import type { NextMove } from './next-report.ts';
 import { OPEN_REVIEW_HOST } from './next-move-commands.ts';
 
 export function currentOpenMove(

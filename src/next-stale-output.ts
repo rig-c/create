@@ -4,7 +4,7 @@ import { posix } from 'node:path';
 import { isObject, type Finding } from './check.ts';
 import { CURRENT_DIRECTION_PATH } from './current-direction.ts';
 import { adoptedRigInventoryProblem, outputRoot, type CurrentKind } from './current.ts';
-import type { NextMove } from './next.ts';
+import type { NextMove } from './next-report.ts';
 import type { JsonObject } from './templates.ts';
 
 export type ShellWord = (value: string) => string;

@@ -1,7 +1,7 @@
 import type { PartsFile } from '@rig-c/parts/src/parts.ts';
 import type { RequirementsFile } from '@rig-c/parts/src/requirements.ts';
 import { asArray, isObject } from './check.ts';
-import type { NextMove } from './next.ts';
+import type { NextMove } from './next-report.ts';
 import type { Json, JsonObject } from './templates.ts';
 
 export interface BuildRequirements {

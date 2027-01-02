@@ -15,7 +15,7 @@ import { ADVANCE_ACCEPTED_DIRECTION_UNPUBLISHED } from './stage-progress.ts';
 import { isOpenInterviewStage, PAUSED_STAGE, stageIndex, stepCoveredByApproval, unansweredCodeReadValues } from './stages.ts';
 import type { JsonObject } from './templates.ts';
 import { isOpenOutputCommentFinding } from './comment-closures.ts';
-import type { NextMove, NextReport } from './next.ts';
+import type { NextMove, NextReport } from './next-report.ts';
 import { candidateAdvance, currentOpenMove, currentPostOutputMove, directionPublicationRepairMove } from './next-layers-parts.ts';
 import { interviewQuestionMoves, runnableNextMoves, postCompositionSceneRepairMoves } from './next-derive-questions.ts';
 import { codeReadValueMove, stepPlanQuestions, interviewPlanMoves } from './next-derive-plans.ts';

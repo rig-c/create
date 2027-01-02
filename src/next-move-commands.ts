@@ -6,7 +6,7 @@ import { formatCompositionChoiceRef, type CompositionChoiceRef } from './directi
 import { type Item } from './check.ts';
 import { shellWord } from './job-acts.ts';
 import type { Json } from './templates.ts';
-import type { NextMove } from './next.ts';
+import type { NextMove } from './next-report.ts';
 
 export function producerHashMatches(dir: string, path: string, sha256: Json | undefined, size?: number): boolean {
   if (typeof sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(sha256)) return false;

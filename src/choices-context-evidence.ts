@@ -36,7 +36,10 @@ export function contextFiles(context: JsonObject, checks: ContextChecks): Json[]
   const { isObject, asArray } = checks;
   if (context.kind === 'current-rig') return [context.run as Json, context.config as Json];
   const files: Json[] = [...(context.kind === 'inputs' ? asArray(context.files) : isObject(context.parts) ? asArray(context.parts.files) : [])];
-  if (context.kind === 'parts') files.push(context.structure as Json, (context.accepted_parts as JsonObject).evidence as Json);
+  if (context.kind === 'parts') {
+    if (!isObject(context.accepted_parts)) return checks.fail('INTERVIEW_OPTIONS_STALE', 'retain the accepted parts approval');
+    files.push(context.structure as Json, context.accepted_parts.evidence as Json);
+  }
   if (context.kind === 'current-parts') files.push(context.structure as Json, context.run as Json, context.config as Json);
   if (context.kind === 'rig') files.push(context.config as Json);
   if (context.kind === 'scene') {

@@ -3,106 +3,68 @@
  * here is also the order in the report. Record publication omits producer
  * validation while retaining stage, answer and approval checks.
  */
+import { resolve } from 'node:path';
+import { amendmentSummaries } from './amend.ts';
+import { checkAgentBounces } from './agent-bounce.ts';
+import { checkAskCoverage } from './ask-coverage.ts';
 import { checkCandidateReceipts } from './candidate-check.ts';
-import { derivedStatusReader, derivedStepKind, usesDerivedPlan, type StepStatusReader } from './derived-plan.ts';
+import { checkCgGates } from './cg-gates.ts';
+import { runCommentAndVerdictChecks } from './check-comment-verdicts.ts';
+import { type CheckReport, type Ctx, type Finding, type Item } from './check-context.ts';
+import { checkDeclaredOutput, type DeclaredStepOutput } from './check-declared-output.ts';
+import { checkAnswers, checkDerived, collectItems, compositionOnlyPostQuestions, loadCollection } from './check-interview.ts';
+import { runCurrentOutputChecks, runPreparedOutputChecks } from './check-output-gates.ts';
+import { locateCheckSource, readCheckSource } from './check-project-input.ts';
+import { checkRecordValues, projectHeader } from './check-project-record.ts';
+import { resolveStageState, resolveStoredStage } from './check-project-stage-state.ts';
+import { checkProjectWaypoints, projectWaypoints } from './check-project-waypoints.ts';
+import { recordCheckReads } from './check-reads.ts';
+import { signed } from './check-signoffs.ts';
+import { appearanceBarWarnings, checkPartsVerdictDrafts, checkPlanSteps, checkStages, isCurrentPathProject } from './check-stage-plan.ts';
+import { checkCheckpointEvidence } from './checkpoint-evidence.ts';
+import { checkChoices } from './choices.ts';
+import { checkCollectionBinding, withCandidateProject } from './collection-binding-reader.ts';
+import { checkComposeValues } from './compose-value.ts';
+import { checkCorrections } from './corrections.ts';
+import { checkCurrentDirectionCamera, checkCurrentDirectionMotionSeams } from './current-direction.ts';
+import { PHYSICS_PLAN_STEP, hasRecordedMotionRender, outputRoot, plannedRigPhysicsFinding, type CurrentFindingInfo, type RigPartsMembership } from './current.ts';
+import type { StepStatusReader } from './derived-plan.ts';
+import { checkDirections } from './direction.ts';
+import { checkDrafts, draftVersionFindings } from './drafts.ts';
+import { type PartImageIdentity } from './edited-part-inputs.ts';
+import { checkFeedback } from './feedback.ts';
+import { checkFigureMask } from './figure-mask.ts';
+import { checkFixLedger } from './fix-ledger.ts';
+import { checkInputs } from './inputs.ts';
+import { intakeWarnings } from './intake.ts';
+import { boundAdvanceOutputFinding } from './job-advance.ts';
+import { pendingPublicationHoles } from './job-outbox.ts';
+import { checkMeshesBust } from './meshes-bust.ts';
+import { checkOverrides } from './overrides.ts';
 import { ownerChatFinding } from './owner-chat.ts';
 import { ownerLanguageFinding } from './owner-language.ts';
 import { agentGuideWarnings, createPinWarning, packageUpgradeFindings, packageUpgradeWarnings } from './package-upgrades.ts';
-import { checkScratchBindings } from './scratch-bindings.ts';
-import { checkPublicationGenerations } from './job-publication.ts';
-import { collectBarAmendments, producerBarFinding } from './plan-bar-amendments.ts';
-import { partsReadFindings, latestPartsVerdictFinding, PARTS_VERDICT_LATEST_SINCE } from './parts-verdict-record.ts';
-import { partsActFindings } from './parts-act.ts';
-import { isDiscardReceipt, reviewActFindings, type VerifiedInterviewPick } from './review-act.ts';
-import { checkCommentClosures, openOutputCommentFinding, projectCommentViews } from './comment-closures.ts';
-import { checkStandingReviewComments } from './check-review-comments.ts';
-import { checkInterviewCommentClosures } from './interview-comment-closures.ts';
-import { checkCheckpointEvidence } from './checkpoint-evidence.ts';
-import {
-  checkAcceptedAdvance, checkAdvances, checkDirectionReviewAdvances, checkPauses, checkProgressLinkage,
-  checkRiggingInterviewPainting, checkStepStatusHistory,
-} from './stage-progress.ts';
-import { checkPartsChecks, type PendingPartsCheck } from './parts-check.ts';
-import { pendingPublicationHoles } from './job-outbox.ts';
-import { checkSignoffAnswers } from './signoff-answers.ts';
-import { checkSignoffTarget, isCurrentPartsSignoff, signoffTargetFormat } from './signoff-target.ts';
-import { checkOverrides } from './overrides.ts';
-import { intakeWarnings } from './intake.ts';
-import { checkDirections } from './direction.ts';
-import { checkCurrentDirectionCamera, checkCurrentDirectionMotionSeams } from './current-direction.ts';
-import { checkScenes } from './scene.ts';
-import { checkCorrections } from './corrections.ts';
-import { partEditHoles } from './part-edit-coverage.ts';
-import { type PartImageIdentity } from './edited-part-inputs.ts';
-import { amendmentSummaries, collectAmendments, liveRecordedSignoff } from './amend.ts';
-import { recordCheckReads } from './check-reads.ts';
-import { resolve } from 'node:path';
-import { checkCollectionBinding, withCandidateProject } from './collection-binding-reader.ts';
-import { checkProjectWaypoints, projectWaypoints } from './check-project-waypoints.ts';
-import type { PartsSections } from './parts-sections.ts';
-import { withProjectRestore } from './project-carry.ts';
-import { checkRiggingContext } from './structure.ts';
-import { checkDrafts, draftVersionFindings } from './drafts.ts';
-import { checkFixLedger } from './fix-ledger.ts';
-import { checkCgGates } from './cg-gates.ts';
-import { checkFigureMask } from './figure-mask.ts';
-import { checkSetupPainting } from './setup-painting.ts';
-import { checkChoices, pendingInterviewOptions } from './choices.ts';
-import { checkAskCoverage } from './ask-coverage.ts';
-import { checkAgentBounces } from './agent-bounce.ts';
-import { checkInputs } from './inputs.ts';
 import { paintingBorderWarning } from './painting-opacity.ts';
+import { partEditHoles } from './part-edit-coverage.ts';
+import { type PendingPartsCheck } from './parts-check.ts';
+import type { PartsSections } from './parts-sections.ts';
+import { producerBarFinding } from './plan-bar-amendments.ts';
 import { checkPreparedInputs } from './prepared-inputs.ts';
-import { checkMeshesBust } from './meshes-bust.ts';
-import { checkComposeValues } from './compose-value.ts';
+import { withProjectRestore } from './project-carry.ts';
 import { checkProvenance } from './provenance.ts';
-import { checkFeedback } from './feedback.ts';
-import { checkReviews } from './review.ts';
-import { checkAppliedReview } from './applied-review.ts';
-import { checkReviewPackages } from './review-package.ts';
-import { checkTurnValue, rigRegistrationFindings } from './rig-version.ts';
-import {
-  currentFindings, hasNumberedOutputs, hasRecordedMotionRender, isCurrentProject, outputRoot,
-  PHYSICS_PLAN_STEP, plannedRigPhysicsFinding, RIG_PARTS_MEMBERSHIP_CHANGED, type CurrentFindingInfo,
-  type RigPartsMembership,
-} from './current.ts';
-import { checkPreInterview } from './pre-interview.ts';
-import { checkStepPlans } from './step-plans.ts';
-import { boundAdvanceOutputFinding, currentAdvanceOutputFinding } from './job-advance.ts';
-import { latestPostMotionAmendment, recordedMotionAfterAmendment } from './post-timing.ts';
-import {
-  HISTORICAL_STAGE_VALUES, PARTS_REVIEW, PARTS_STEPS, PAUSED_STAGE, PROJECT_STAGE_ORDER,
-  approvalStageOfStep, canonicalProjectStage, currentStepPlan, hasStageOrder, interviewStageOfGuide,
-  isProjectStage, LEGACY_STAGE_VALUES, matchesStageValues, silentInterviewItems, STAGE_VALUES, stageIndex,
-  stageOfStep,
-} from './stages.ts';
-import { type JsonObject } from './templates.ts';
-import { collectReopens, liveSignoff } from './reopen.ts';
 import { reopenLapseWarnings } from './reopen-lapses.ts';
-import { collectPlanReplaced, checkReplacedSignoffs, collectCheckpointWithdrawals } from './plan-history.ts';
-import { isRetiredPostQuestion, type DerivedSet } from './waypoints.ts';
-import {
-  type Finding, type CheckReport, type Item, type Step, type Ctx, isObject, asArray, time,
-  collectSteps,
-} from './check-context.ts';
-import { collectSignoffs, signed, latestSignoff, firstUnsignedStage, planApprovedBeforePartsReview } from './check-signoffs.ts';
-import { answered, loadCollection, collectItems, checkAnswers, checkDerived, compositionOnlyPostQuestions } from './check-interview.ts';
-import { PLANNED_STEP_INCOMPLETE, stepOutputChecks } from './check-step-outputs.ts';
-import {
-  appearanceBarWarnings, isCurrentPathProject, checkPlanSteps, checkStages, checkPartsVerdictDrafts,
-  currentTargetSignoffs,
-} from './check-stage-plan.ts';
-import { projectHeader, checkRecordValues } from './check-project-record.ts';
-import { locateCheckSource, readCheckSource } from './check-project-input.ts';
-import { firstCheckpointTime, historicalSignoffs } from './check-project-history.ts';
-import { storedStage } from './check-stage-cursor.ts';
-import { checkEffectiveCursor } from './check-effective-cursor.ts';
-import {
-  plannedOutputSteps, checkLayerObligation, checkProducerBars, checkPartsMembership, checkMotionAndPhysics,
-  PLANNED_SEETHROUGH_LAYERS_MISSING, PLANNED_MOTION_RENDER_MISSING,
-} from './check-planned-outputs.ts';
-import { checkAdvanceOutputs } from './check-advance-outputs.ts';
-import { checkDeclaredOutput, type DeclaredStepOutput } from './check-declared-output.ts';
+import { isDiscardReceipt } from './review-act.ts';
+import { checkTurnValue } from './rig-version.ts';
+import { checkScenes } from './scene.ts';
+import { checkScratchBindings } from './scratch-bindings.ts';
+import { checkSetupPainting } from './setup-painting.ts';
+import { checkSignoffAnswers } from './signoff-answers.ts';
+import { checkAdvances, checkPauses, checkProgressLinkage, checkRiggingInterviewPainting, checkStepStatusHistory } from './stage-progress.ts';
+import { HISTORICAL_STAGE_VALUES, LEGACY_STAGE_VALUES, STAGE_VALUES, approvalStageOfStep, canonicalProjectStage, hasStageOrder, matchesStageValues } from './stages.ts';
+import { checkStepPlans } from './step-plans.ts';
+import { checkRiggingContext } from './structure.ts';
+import { type JsonObject } from './templates.ts';
+import { type DerivedSet } from './waypoints.ts';
 
 export {
   APPEARANCE_IN_MOTION_PHRASES, appearanceBarWarnings, isCurrentPathProject, PLAN_STEP_ANSWER_SINCE,
@@ -122,7 +84,7 @@ export {
 export { PLANNED_STEP_OUTPUTS_SINCE } from './check-step-outputs.ts';
 
 export { PROJECT_SCHEMA } from './check-project-record.ts';
-export { PLANNED_SEETHROUGH_LAYERS_MISSING, PLANNED_MOTION_RENDER_MISSING };
+export { PLANNED_SEETHROUGH_LAYERS_MISSING, PLANNED_MOTION_RENDER_MISSING } from './check-planned-outputs.ts';
 export { ADVANCE_STALE_PARTS_SINCE } from './check-advance-outputs.ts';
 
 export const STAGE_ORDER_LEGACY_FINDING: Finding = { code: 'STAGE_ORDER_LEGACY', path: 'interview.order', message: 'interview.order: legacy interview order; preserve old rig guides as history, not as answers asked after parts; adopt explicitly with a fresh rigging-interview sign-off' };
@@ -140,28 +102,9 @@ export function declaredStepOutputFinding(dir: string, project: JsonObject, outp
   });
 }
 
-function cursorReaders(project: JsonObject, items: readonly Item[], statusOf?: StepStatusReader) {
-  return {
-    derivedStepKind, statusOf, hasStageOrder, stageOfStep, partsSteps: PARTS_STEPS,
-    inPartsInterview() {
-      return items.some(item => interviewStageOfGuide(item.id, item.kind === 'post', true) === 'interview'
-        && pendingInterviewOptions(item) !== undefined) || silentInterviewItems(project, items, 'interview').length > 0;
-    },
-    inPostInterview() {
-      const currentPath = isCurrentPathProject(project, items);
-      const openChoice = items.some(item => item.kind === 'post' && (!currentPath || !isRetiredPostQuestion(item.id))
-        && (!answered(item.state) || pendingInterviewOptions(item) !== undefined));
-      return openChoice || (currentPath && currentStepPlan(project, 'direction') === undefined);
-    },
-  };
-}
-
 /** Interpret the stored cursor for historical phase readers, before pause and amendment handling. */
 export function interpretProjectStage(project: JsonObject, items: readonly Item[], statusOf?: StepStatusReader): string | undefined {
-  return storedStage(cursorReaders(project, items, statusOf), project, {
-    canonicalProjectStage, isProjectStage, time, order: PROJECT_STAGE_ORDER,
-    currentValues: matchesStageValues(project.stage_values, STAGE_VALUES),
-  });
+  return resolveStoredStage(project, items, statusOf);
 }
 
 /** The waypoints and post items a project is checked against at the installed parts (`packages upgrade` regenerates `config[]` from it). */
@@ -261,41 +204,8 @@ function checkProjectOnce(dir: string, input: ReturnType<typeof locateCheckSourc
     if (createPin) warnings.push(createPin);
     warnings.push(...agentGuideWarnings(dir, collection, currentPath));
   }
-  const reopens = collectReopens(project, refusals, warnings);
-  const historySignoffs = historicalSignoffs(collectSignoffs(project, refusals), HISTORICAL_STAGE_VALUES, refusals);
-  const signoffs = historySignoffs.filter(s => liveRecordedSignoff(reopens, s));
-  const currentSignoffs = currentTargetSignoffs(signoffs);
-  const activeReviewSignoffs = new Set([PARTS_REVIEW, 'rig-review', 'direction-review'].map(review => latestSignoff({ signoffs: currentSignoffs }, review)));
-  for (const s of historySignoffs) {
-    // Mixed records keep the legacy rule that only the active signature binds the current tree.
-    if (!currentPath && signoffTargetFormat(s.record.target) === 'current' && !activeReviewSignoffs.has(s)) continue;
-    checkSignoffTarget(dir, project, s.record, `signoffs[${s.index}]`, refusals, warnings);
-  }
-  const steps = collectSteps(project, refusals);
-  collectCheckpointWithdrawals(project, refusals, options.now);
-  collectBarAmendments(project, refusals, options.now);
-  const replaced = collectPlanReplaced(project, refusals);
-  checkReplacedSignoffs(project, replaced, refusals);
-  const previousSteps = collectSteps({ plan: { steps: replaced.map(entry => entry.step) } }, []);
-  const planApprovedAt = planApprovedBeforePartsReview(historySignoffs);
-  const firstBarAt = firstCheckpointTime(historySignoffs, signoffs, [...steps, ...previousSteps], planApprovedAt, stageOfStep, refusals);
-  const amendments = collectAmendments(project, []);
-  const postItems = items.filter(i => i.kind === 'post');
-  const noPost = postItems.length > 0 && postItems.every(i => i.state.state === 'not_applicable');
-  const statusOf = !options.recordPublication && usesDerivedPlan(project)
-    ? derivedStatusReader(dir, project, options.now, { items, reopens }) : undefined;
-  const interpretedStage = interpretProjectStage(project, items, statusOf) ?? stage;
-  const { effectiveStage, effectiveCursor, predatesPartsReview } = checkEffectiveCursor(project, cursorReaders(project, items, statusOf), {
-    stage, cursor, interpretedStage, planApprovedAt,
-    ...(stage === PAUSED_STAGE || (!currentPath && amendments.length > 0) ? {
-      resumeUnsigned: () => firstUnsignedStage(signoffs, steps, planApprovedAt !== null, hasStageOrder(project),
-        Math.min(...amendments.map(amendment => stageIndex(amendment.stage))), noPost),
-    } : {}),
-  }, {
-    paused: PAUSED_STAGE, order: PROJECT_STAGE_ORDER, partsReview: PARTS_REVIEW,
-    isProjectStage, canonical: canonicalProjectStage, index: stageIndex,
-  });
-  const ctx: Ctx = { dir, project, refusals, warnings, items, signoffs, steps, stage, effectiveStage, collection, predatesPartsReview };
+  const stageState = resolveStageState(dir, project, stage, cursor, items, collection, currentPath, refusals, warnings, options.now, options.recordPublication);
+  const { reopens, historySignoffs, signoffs, replaced, firstBarAt, amendments, statusOf, effectiveStage, effectiveCursor, ctx } = stageState;
 
   for (const s of signoffs) checkSignoffAnswers(ctx, s.record, `signoffs[${s.index}]`, currentPath, replaced);
 
@@ -310,29 +220,7 @@ function checkProjectOnce(dir: string, input: ReturnType<typeof locateCheckSourc
   checkAnswers(ctx, currentPath);
   checkOverrides(project, collection, refusals, warnings);
   checkAskCoverage(ctx);
-  const needsStepOutputs = currentPath && (isCurrentProject(project) || matchesStageValues(project.stage_values, STAGE_VALUES));
-  const numberedOutputs = hasNumberedOutputs(project);
-  const derivedKind = (step: Step) => statusOf ? derivedStepKind(project, step.record) : undefined;
-  const stepStatus = (step: Step) => statusOf?.(step.record) ?? step.record.status;
-  const { outputSteps, derivedLayers } = plannedOutputSteps(steps, replaced, needsStepOutputs, numberedOutputs, derivedKind, PHYSICS_PLAN_STEP);
-  const outputs = stepOutputChecks(ctx, cursor, outputSteps, derivedKind, options);
-  const { advanceAt, current, plannedOutput, checkIncomplete } = outputs;
-  const rigWork = needsStepOutputs && !numberedOutputs && effectiveCursor === 'motion';
-  const layersOutput = plannedOutput('seethrough', 'parts');
-  // Verify the Layers and their source before describing an incomplete Parts step.
-  // Emit the input and prepared-input findings in their existing report positions.
-  const inputFindings: Pick<Ctx, 'dir' | 'project' | 'refusals' | 'warnings'> = { dir, project, refusals: [], warnings: [] };
-  const preparedFindings: typeof inputFindings = { dir, project, refusals: [], warnings: [] };
-  const transparent = checkInputs(inputFindings, !options.recordPublication);
-  const { flattenedPainting, boundLayers, layerInputPaths } = options.recordPublication ? {}
-    : checkPreparedInputs(preparedFindings, layersOutput !== undefined || derivedLayers !== undefined || (needsStepOutputs && effectiveCursor === 'parts'),
-      transparent, options.onLayerInputPaths !== undefined);
-  checkIncomplete(stepStatus, boundLayers);
-  refusals.push(...preparedFindings.refusals);
-  warnings.push(...preparedFindings.warnings);
-  if (layerInputPaths) options.onLayerInputPaths?.(layerInputPaths);
-  if (!options.recordPublication) checkLayerObligation(ctx, cursor, boundLayers, layersOutput, derivedLayers, derivedKind,
-    () => declaredStepOutputFinding(dir, project, { id: 'seethrough', boundLayers }));
+  const prepared = runPreparedOutputChecks(ctx, cursor, effectiveCursor, replaced, currentPath, statusOf, options, declaredStepOutputFinding);
   checkAgentBounces(ctx);
   checkPlan(ctx, replaced, options.now, currentPath);
   checkCheckpointEvidence(dir, project, refusals);
@@ -344,82 +232,22 @@ function checkProjectOnce(dir: string, input: ReturnType<typeof locateCheckSourc
   checkPauses(ctx);
   const currentInfo: CurrentFindingInfo = { now: options.now, onPartsDisplayNotice: options.onPartsDisplayNotice };
   if (!options.recordPublication) {
-    checkPartsChecks(ctx, options.forwardWrite, options.pendingPartsCheck);
-    checkDirectionReviewAdvances(ctx, options.forwardWrite);
-    checkPreInterview(ctx);
-    checkReviews(ctx);
-    checkPublicationGenerations(dir, project, refusals);
-    checkReviewPackages(ctx);
-    refusals.push(...rigRegistrationFindings(dir, project, warnings, collection));
-    refusals.push(...currentFindings(dir, project, warnings, currentInfo));
-    checkProducerBars(ctx, cursor, STAGE_VALUES, PAUSED_STAGE, record => producerBarFinding(dir, project, record, options.now));
-    if (currentInfo.partsMembership) options.onPartsMembership?.(currentInfo.partsMembership);
-    checkPartsMembership(ctx, cursor, STAGE_VALUES, options.forwardWrite, RIG_PARTS_MEMBERSHIP_CHANGED);
-    checkMotionAndPhysics(ctx, outputs, rigWork, derivedKind, PHYSICS_PLAN_STEP,
-      stale => declaredStepOutputFinding(dir, project, { id: 'motion', stale }),
-      (step, requireDeclaration) => declaredStepOutputFinding(dir, project, { id: PHYSICS_PLAN_STEP, step, requireDeclaration }));
-    if (currentPath) checkAdvanceOutputs(ctx, {
-      current, advanceAt, forwardWrite: options.forwardWrite, order: PROJECT_STAGE_ORDER,
-      incompleteCode: PLANNED_STEP_INCOMPLETE, physicsStep: PHYSICS_PLAN_STEP, partsRoot: outputRoot('parts'),
-      needsOutput: statusOf && ((kind, pendingOnly) => steps.some(step => derivedKind(step) === kind
-        && (pendingOnly ? statusOf(step.record) === 'pending' : statusOf(step.record) !== 'done'))),
-      directionFinding: () => currentAdvanceOutputFinding(dir, project, 'direction', { refusals, warnings }),
-      partsFinding: () => boundAdvanceOutputFinding(dir, project, 'parts', 'direction', { refusals, warnings }),
-      motionNeedsRender() {
-        const amendment = latestPostMotionAmendment(project, options.now);
-        return !!amendment && !recordedMotionAfterAmendment(dir, project, amendment, options.now);
-      },
-      hasNumberedOutputs,
-      checkAcceptance: (from, acceptance) => checkAcceptedAdvance(ctx, from, acceptance, reopens, options.forwardWrite === true),
-    });
-    checkAppliedReview(ctx);
+    runCurrentOutputChecks(ctx, cursor, currentPath, statusOf, reopens, prepared, currentInfo, options, declaredStepOutputFinding);
   }
   const provenance = options.recordPublication ? [] : checkProvenance(ctx, parts);
   const feedback = options.recordPublication ? [] : checkFeedback(ctx, options.now);
-  const picks: VerifiedInterviewPick[] | undefined = project.interview_comment_closures === undefined ? undefined : [];
-  refusals.push(
-    ...reviewActFindings(project, warnings, options.includeRoutedAnswerWarnings ? warnings : undefined, picks),
-    ...partsActFindings(dir, project),
-    ...(options.recordPublication ? [] : partsReadFindings(dir, project)),
-  );
-  const closures = picks && checkInterviewCommentClosures(dir, project, picks, options.now);
-  if (closures) refusals.push(...closures.findings);
-  const commentClosures = checkCommentClosures(dir, project, options.now, options.verifyingCommentClosure);
-  refusals.push(...commentClosures.findings);
-  warnings.push(...commentClosures.warnings);
-  const comments = options.recordPublication ? []
-    : projectCommentViews(dir, project, commentClosures.closed, currentPath);
-  const open = openOutputCommentFinding(dir, comments, commentClosures.repairable);
-  if (open) {
-    if (stage === 'accepted') {
-      const acceptance = asArray(project.advances).findLast(entry => isObject(entry) && entry.stage === 'accepted');
-      if (options.forwardWrite || (isObject(acceptance) && 'comment_dispositions' in acceptance)) refusals.unshift(open);
-      else warnings.push({ ...open,
-        message: `project.json.${open.path}: an earlier release recorded this acceptance with comment dispositions optional, so check and handoff only warn; a new rig-create advance accepted is refused until each open comment has a disposition.` });
-    } else warnings.push(open);
-  }
-  if (currentPath && stage === 'accepted' && (options.includeLiveReviewComments || options.beforeAcceptance)) {
-    checkStandingReviewComments(dir, options.beforeAcceptance ?? project, refusals, warnings, options.beforeAcceptance !== undefined);
-  }
-  const draftAmendments = amendments.filter(amendment => amendment.target.kind === 'draft');
-  for (const [index, raw] of asArray(project.signoffs).entries()) {
-    if (!isObject(raw) || raw.stage !== PARTS_REVIEW || isCurrentPartsSignoff(raw) || typeof raw.draft_id !== 'string') continue;
-    const at = typeof raw.at === 'string' ? Date.parse(raw.at) : NaN;
-    if (!liveSignoff(draftAmendments, PARTS_REVIEW, at)) continue;
-    const finding = latestPartsVerdictFinding(project, raw.draft_id, `signoffs[${index}].draft_id`);
-    if (finding) (at < Date.parse(PARTS_VERDICT_LATEST_SINCE) ? warnings : refusals).push(finding);
-  }
+  const { comments, closedWarnings } = runCommentAndVerdictChecks(ctx, currentPath, amendments, options);
   checkCgGates(ctx, options.recordPublication);
   if (!options.recordPublication) checkSetupPainting(ctx);
   if (!options.recordPublication) checkFigureMask(ctx);
   checkMeshesBust(ctx);
   checkTurnValue(ctx);
   if (!hasStageOrder(project)) warnings.push(STAGE_ORDER_LEGACY_FINDING);
-  refusals.push(...inputFindings.refusals);
-  warnings.push(...inputFindings.warnings);
-  if (transparent) {
-    if (flattenedPainting !== undefined) options.onFlattenedPainting?.(flattenedPainting);
-    else warnings.push(paintingBorderWarning(dir, transparent.path));
+  refusals.push(...prepared.inputFindings.refusals);
+  warnings.push(...prepared.inputFindings.warnings);
+  if (prepared.transparent) {
+    if (prepared.flattenedPainting !== undefined) options.onFlattenedPainting?.(prepared.flattenedPainting);
+    else warnings.push(paintingBorderWarning(dir, prepared.transparent.path));
   }
   checkChoices(ctx);
   if (!options.recordPublication && !options.recordReads) checkCandidateReceipts(ctx);
@@ -450,14 +278,14 @@ function checkProjectOnce(dir: string, input: ReturnType<typeof locateCheckSourc
     invariants,
     provenance,
     ...(currentInfo.motionProvenance ? { current_motion_provenance: currentInfo.motionProvenance } : {}),
-    ...(boundLayers ? { bound_layers: boundLayers } : {}),
+    ...(prepared.boundLayers ? { bound_layers: prepared.boundLayers } : {}),
     feedback,
     ...(amendments.length === 0 ? {} : { amendments: amendmentSummaries(project, amendments, reopens) }),
     ...(ledger.length === 0 ? {} : { ledger }),
     ...(comments.length === 0 ? {} : { comments }),
     refusals,
-    warnings: closures?.closed.size
-      ? warnings.filter(warning => warning.code !== 'REVIEW_ANSWER_COMMENT_ROUTED' || !closures.closed.has(warning.path))
+    warnings: closedWarnings?.size
+      ? warnings.filter(warning => warning.code !== 'REVIEW_ANSWER_COMMENT_ROUTED' || !closedWarnings.has(warning.path))
       : warnings,
     ...(holes.length ? { holes } : {}),
   };

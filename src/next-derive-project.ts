@@ -13,7 +13,7 @@ import { collectAmendments } from './amend.ts';
 import { partsStructureSnapshot } from './job-acts.ts';
 import { canonicalProjectStage, currentStepPlan, PLAN_STEPS, PAUSED_STAGE } from './stages.ts';
 import type { JsonObject } from './templates.ts';
-import type { NextMove, NextReport } from './next.ts';
+import type { NextMove, NextReport } from './next-report.ts';
 import {
   NEEDS_DIRECTION_PUBLICATION,
   currentOpenMove,
@@ -34,7 +34,7 @@ export function deriveNextProject(dir: string, project: JsonObject, report: Chec
   steps: JsonObject[], staleSteps: { finding: Finding; step: JsonObject }[], currentPath: boolean,
   collection: ReturnType<typeof loadCollection>, allItems: Item[], compositionReady: boolean,
   { flattenedPainting, layerInputPaths }: { flattenedPainting?: string; layerInputPaths: readonly string[] },
-  { NEXT_SCHEMA, remedyForFinding }: Pick<typeof import('./next.ts'), 'NEXT_SCHEMA' | 'remedyForFinding'>): NextReport & { blocksOutputMoves?: true } {
+  { NEXT_SCHEMA, remedyForFinding }: { NEXT_SCHEMA: NextReport['schema']; remedyForFinding: (code: string, message: string) => string }): NextReport & { blocksOutputMoves?: true } {
   const context = deriveContext(dir, project, report, now, steps, currentPath, allItems, compositionReady, NEXT_SCHEMA, remedyForFinding);
   const { stage, effectiveStage, numberedReadOnly, riggingDraft, parsedVersions, refusals, warningFields } = context;
   const partsChange = riggingDraft && riggingDraftPartsChange(dir, project, riggingDraft, effectiveStage);

@@ -57,16 +57,18 @@ export function projectSelection(set: JsonObject, choice: JsonObject,
     const askId = String(ask.id);
     if (option.kind === 'other') {
       if (!text(pick.other_text)) badChoice('Other requires exact nonempty text');
-      if ('other_fragment' in pick) fragments.set(askId, pick.other_fragment as Json);
+      if (Object.hasOwn(pick, 'other_fragment')) fragments.set(askId, pick.other_fragment as Json);
       else pending.push(askId);
     } else {
-      if ('other_text' in pick || 'other_fragment' in pick) badChoice('only Other has other_text/other_fragment');
+      if (Object.hasOwn(pick, 'other_text') || Object.hasOwn(pick, 'other_fragment')) badChoice('only Other has other_text/other_fragment');
       if (option.kind === 'auto') autos.push(askId);
       else fragments.set(askId, option.fragment as Json);
     }
     coverage.push({ id: ask.id as Json, state: option.kind === 'auto' ? 'delegated' : pending.includes(askId) ? 'other-pending' : 'user' });
   }
-  const rule = String((set.assembly as JsonObject).rule);
+  const assembly = set.assembly;
+  if (!isObject(assembly) || typeof assembly.rule !== 'string') return invalid('assembly.rule must be single, concat or merge');
+  const rule = assembly.rule;
   const user = [...fragments.values()];
   const userValue = user.length ? assemble(rule, user, badChoice, invalid) : undefined;
   return { value: pending.length ? null : userValue, delegated: autos.length === asks.length, asks: coverage, autos, pending, fragments };
@@ -85,7 +87,9 @@ interface DecisionChecks extends FragmentChecks {
 export function validateProjectedDecision(set: JsonObject, choice: JsonObject, answer: JsonObject, projected: Selection,
   { date, text, badChoice, invalid, fail, validateContextAt }: DecisionChecks): void {
   const decision = answer.agent_decision;
-  const rule = String((set.assembly as JsonObject).rule);
+  const assembly = set.assembly;
+  if (!isObject(assembly) || typeof assembly.rule !== 'string') return invalid('assembly.rule must be single, concat or merge');
+  const rule = assembly.rule;
   const objects = (value: Json | undefined) => asArray(value).filter(isObject);
   if (isObject(decision) && equal(Object.keys(decision), ['covers']) && decision.covers === projected.autos.join(',') && projected.autos.length) {
     checkConstraints(set, choice, projected.fragments, { objects, asArray, fail });
@@ -95,7 +99,7 @@ export function validateProjectedDecision(set: JsonObject, choice: JsonObject, a
     if (!isObject(decision) || !projected.autos.length || !text(decision.by) || !text(decision.reasoning)
       || date(decision.at) < date(answer.at) || !Number.isFinite(date(decision.at)) || decision.covers !== projected.autos.join(',')
       || !Array.isArray(decision.fragments) || !equal(objects(decision.fragments).map(f => f.ask), projected.autos)
-      || objects(decision.fragments).length !== decision.fragments.length || objects(decision.fragments).some(f => !('fragment' in f))) {
+      || objects(decision.fragments).length !== decision.fragments.length || objects(decision.fragments).some(f => !Object.hasOwn(f, 'fragment'))) {
       return badChoice('decision must record exactly the auto asks in order, exact covers, author, clock and reasoning');
     }
     validateContextAt(date(decision.at));

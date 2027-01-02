@@ -8,12 +8,14 @@ function inside(root: string, target: string): boolean {
 
 /** Numbered archives may omit files. Only a confined path may use the recorded hash in that case. */
 export function pinPathIsConfined(root: string, path: string): boolean {
-  if (!path || path.includes('\0') || /[\uD800-\uDFFF]/u.test(path) || isAbsolute(path) || win32.isAbsolute(path)) return false;
+  if (!path || path.includes('\0') || /[\uD800-\uDFFF]/u.test(path) || path.includes('\\')
+    || isAbsolute(path) || win32.isAbsolute(path)
+    || path.split('/').some(piece => !piece || piece === '.' || piece === '..')) return false;
   try {
     const base = realpathSync(root);
     const absolute = resolve(base, path);
     if (!inside(base, absolute)) return false;
-    const names = relative(base, absolute).split(sep);
+    const names = path.split('/');
     let parent = base;
     for (const [index, name] of names.entries()) {
       const file = join(parent, name);

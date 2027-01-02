@@ -13,7 +13,16 @@ export const correctionHash = (bytes: Uint8Array): string => createHash('sha256'
 export const hex = (v: unknown): v is string => typeof v === 'string' && /^[a-f0-9]{64}$/.test(v);
 export const text = (v: unknown): v is string => typeof v === 'string' && v.trim().length > 0;
 export const id = (v: unknown): v is string => typeof v === 'string' && /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(v);
-export const date = (v: unknown): number => typeof v === 'string' && /^\d{4}-\d\d-\d\dT.*(?:Z|[+-]\d\d:\d\d)$/.test(v) ? Date.parse(v) : NaN;
+export const date = (v: unknown): number => {
+  if (typeof v !== 'string') return NaN;
+  const match = /^(\d{4})-(\d\d)-(\d\d)T.*(?:Z|[+-]\d\d:\d\d)$/.exec(v);
+  if (!match) return NaN;
+  const parsed = Date.parse(v);
+  if (!Number.isFinite(parsed)) return NaN;
+  const [year, month, day] = match.slice(1).map(Number);
+  const check = new Date(Date.UTC(year!, month! - 1, day!));
+  return check.getUTCFullYear() === year && check.getUTCMonth() === month! - 1 && check.getUTCDate() === day ? parsed : NaN;
+};
 export const closed = (v: JsonObject, required: string[], optional: string[] = []): boolean => required.every(k => k in v) && Object.keys(v).every(k => required.includes(k) || optional.includes(k));
 export class CorrectionError extends Error {
   constructor(readonly code: string, why: string) { super(why); }

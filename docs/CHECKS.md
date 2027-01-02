@@ -787,7 +787,7 @@ separate receipt.
 | --- | --- | --- |
 | `COLLECTION_USAGE` | `collection` omits its mode, `pin` or `--check` receives more than one folder, `pin --changed` lacks a value, or `answer` receives invalid arguments (exit 2) | use `collection pin [<dir>]` with a sentence if passing `--changed`, `collection --check [<dir>]`, or `collection answer <question> [<dir>] --by <who>` with either `--value-file <file>` or `--defer-until <stage>` and `--reason-file <file>` |
 | `COLLECTION_JSON_MISSING` | no `collection.json` in the folder | run in a collection folder, or name one |
-| `COLLECTION_JSON_INVALID` | the file is not a JSON object | fix the JSON |
+| `COLLECTION_JSON_INVALID` | the file is not valid UTF-8 JSON object or contains duplicate keys | fix the JSON encoding or duplicate keys |
 | `COLLECTION_ITEM_SILENT` | a collection question, framing answer or waypoint guide is `null` and the stage is past `parts` or historical `interview` (a post item guide: past `motion` or historical `post-interview`), or a collection question deferral is past `until_stage` | record an ordinary collection question answer with `collection answer --value-file`; for shared guides, answer, delegate or use `"per-member"` |
 | `COLLECTION_ANSWER_DEFERRED` (WARN) | a collection-scope question has a valid `{ deferred: { by, at, reason, until_stage } }` answer before its deadline | record an ordinary answer with `collection answer --value-file` before `until_stage`; the deferral is never inherited as a value |
 | `MEMBER_MALFORMED` | a `members[]` entry lacks a string `name` or its live path is unsafe for a member read or a `next` command | restore the literal `members/<name>/project.json` without links or nested repositories |

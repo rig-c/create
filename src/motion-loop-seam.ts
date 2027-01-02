@@ -4,6 +4,7 @@ import { isObject, type Finding } from './check.ts';
 import { withProjectRestore } from './project-carry.ts';
 import { literalFile } from './choices.ts';
 import { sha256 } from './current.ts';
+import { decodeRecordJson } from './record-json.ts';
 import type { Json, JsonObject } from './templates.ts';
 
 export const MOTION_LOOP_SEAM_POLICY_PATH = 'specs/motion/loop-seam.json';
@@ -31,7 +32,7 @@ export function readMotionLoopSeamPolicy(dir: string): {
   try {
     lstatSync(join(dir, policyPath));
     const bytes = readFileSync(literalFile(dir, policyPath));
-    const value: Json = JSON.parse(bytes.toString('utf8'));
+    const value = decodeRecordJson(bytes);
     if (isObject(value) && whole(value.channel_delta) && value.channel_delta <= 255
       && whole(value.pixels_above) && whole(value.warmup_cap)) {
       return {
@@ -67,7 +68,7 @@ export function motionLoopSeamFindings(
   function boundJson(rel: string): JsonObject | undefined {
     try {
       const bytes = boundBytes(rel);
-      const value: Json | undefined = bytes === undefined ? undefined : JSON.parse(bytes.toString('utf8'));
+      const value = bytes === undefined ? undefined : decodeRecordJson(bytes);
       if (isObject(value)) return value;
     } catch { /* The caller reports the invalid producer JSON. */ }
   }

@@ -141,7 +141,7 @@ export const SIGNOFF_TARGET_KINDS: Readonly<Record<string, 'rig' | 'post'>> = { 
 
 /** The version a target-stage signoff act displayed, or null when its selector names no version of that stage's kind. */
 export function signoffActVersion(act: SignoffAct): number | null {
-  const kind = SIGNOFF_TARGET_KINDS[act.value.stage];
+  const kind = Object.hasOwn(SIGNOFF_TARGET_KINDS, act.value.stage) ? SIGNOFF_TARGET_KINDS[act.value.stage] : undefined;
   const selector = act.source.selector;
   if (kind === undefined || !object(selector) || selector.kind !== kind) return null;
   return Number.isSafeInteger(selector.version) && Number(selector.version) >= 1 ? Number(selector.version) : null;

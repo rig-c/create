@@ -101,7 +101,7 @@ export function outputRole(output: JsonObject): string | null {
 export function latestRigVersion(project: JsonObject): JsonObject | null {
   let best: JsonObject | null = null;
   for (const v of asArray(project.versions)) {
-    if (!isObject(v) || typeof v.n !== 'number') continue;
+    if (!isObject(v) || typeof v.n !== 'number' || !Number.isSafeInteger(v.n) || v.n <= 0) continue;
     if (v.kind !== undefined && v.kind !== 'rig') continue;
     if (best === null || (v.n as number) > (best.n as number)) best = v;
   }

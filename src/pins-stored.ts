@@ -71,40 +71,48 @@ export interface StoredPin {
 export function readPins(raw: Json | undefined, version: number, currentMembers: ReadonlySet<string>, refusals: Finding[]): StoredPin[] {
   const pins: StoredPin[] = [];
   const seen = new Set<string>();
-  asArray(raw).forEach((p, index) => {
+  const nonEmptySafe = (value: unknown): value is string =>
+    typeof value === 'string' && value.length > 0;
+  const rawList = asArray(raw);
+  for (let index = 0; index < rawList.length; index++) {
+    if (!Object.hasOwn(rawList, index)) {
+      refusals.push({ code: 'PIN_MALFORMED', path: `versions[${version}].pins[${index}]`, message: `versions[n=${version}].pins[${index}]: restore the missing pin entry` });
+      continue;
+    }
+    const p = rawList[index];
     const member = isObject(p) ? asString(p.member) : null;
     if (member !== null && currentMembers.has(member)) {
       if (seen.has(member)) {
         const path = `versions[n=${version}].pins[${index}]`;
         refusals.push({ code: 'PIN_MALFORMED', path, message: `${path} (${member}): duplicate pin for a member with a current-rig pin. Restore a single verified pin for this member or record a new collection pin.` });
-        return;
+        continue;
       }
       seen.add(member);
     }
     if (isObject(p) && p.kind === 'current-rig') {
       const { record, rig } = p;
       const path = `versions[n=${version}].pins[${index}]`;
-      if (member === null || !isObject(record) || typeof record.path !== 'string' || record.path === ''
+      if (!nonEmptySafe(member) || !isObject(record) || !nonEmptySafe(record.path)
         || typeof record.sha256 !== 'string' || !SHA256.test(record.sha256)
         || typeof record.commit !== 'string' || !GIT_OID.test(record.commit)
         || !isObject(rig) || typeof rig.files_sha256 !== 'string' || !SHA256.test(rig.files_sha256)) {
         refusals.push({ code: 'PIN_MALFORMED', path, message: `${path}: a current-rig pin needs member, record { path, sha256, commit } with a full commit ID, and rig { files_sha256 }. Restore the pin or run collection pin again.` });
-        return;
+        continue;
       }
       pins.push({ index, pin: { member, kind: 'current-rig', record: { path: record.path, sha256: record.sha256, commit: record.commit }, rig: { files_sha256: rig.files_sha256 } } });
-      return;
+      continue;
     }
-    if (!isObject(p) || member === null || (p.version !== null && typeof p.version !== 'number') || !Array.isArray(p.rigs)) {
+    if (!isObject(p) || !nonEmptySafe(member) || (p.version !== null && typeof p.version !== 'number') || !Array.isArray(p.rigs)) {
       refusals.push({ code: 'PIN_MALFORMED', path: `versions[${version}].pins[${index}]`, message: `versions[n=${version}].pins[${index}]: a pin is { member, version (number or null), rigs[] }` });
-      return;
+      continue;
     }
     if (p.selection !== undefined && (p.selection !== 'explicit' || !isVersionNumber(p.version))) {
       refusals.push({ code: 'PIN_SELECTION_INVALID', path: `versions[${version}].pins[${index}]`, message: `versions[n=${version}].pins[${index}]: selection must be explicit with a positive integer rig version; restore the pin or record a new collection pin` });
-      return;
+      continue;
     }
     if (p.version !== null && !isVersionNumber(p.version)) {
       refusals.push({ code: 'PIN_MALFORMED', path: `versions[${version}].pins[${index}]`, message: `versions[n=${version}].pins[${index}]: a pin is { member, version (number or null), rigs[] }` });
-      return;
+      continue;
     }
     // A pin that cannot be compared is malformed, never a silent pass: every rig
     // carries a non-empty files[] and every file a role, path and sha256.
@@ -116,24 +124,34 @@ export function readPins(raw: Json | undefined, version: number, currentMembers:
         break;
       }
       const files: PinFile[] = [];
-      for (const [fi, f] of r.files.entries()) {
+      for (let fi = 0; fi < r.files.length; fi++) {
+        if (!Object.hasOwn(r.files, fi)) {
+          unreadable = `rigs[${ri}].files[${fi}] is missing`;
+          break;
+        }
+        const f = r.files[fi];
         const role = isObject(f) ? asString(f.role) : null;
         const path = isObject(f) ? asString(f.path) : null;
         const sha256 = isObject(f) ? asString(f.sha256) : null;
-        if (role === null || path === null || sha256 === null || !SHA256.test(sha256)) {
+        if (!nonEmptySafe(role) || !nonEmptySafe(path) || sha256 === null || !SHA256.test(sha256)) {
           unreadable = `rigs[${ri}].files[${fi}] needs role, path and sha256`;
           break;
         }
         files.push({ role, path, sha256 });
       }
       if (unreadable !== null) break;
-      rigs.push({ variant: asString(r.variant) ?? 'default', files });
+      const variant = r.variant === undefined ? 'default' : nonEmptySafe(r.variant) ? r.variant : null;
+      if (variant === null) {
+        unreadable = `rigs[${ri}].variant must be a non-empty string`;
+        break;
+      }
+      rigs.push({ variant, files });
     }
     if (unreadable !== null) {
       refusals.push({ code: 'PIN_MALFORMED', path: `versions[${version}].pins[${index}]`, message: `versions[n=${version}].pins[${index}] (${member}): ${unreadable}; a pin that cannot be compared verifies nothing` });
-      return;
+      continue;
     }
     pins.push({ index, pin: { member, version: p.version, rigs, ...(p.selection === 'explicit' ? { selection: 'explicit' as const } : {}) } });
-  });
+  }
   return pins;
 }

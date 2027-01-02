@@ -42,21 +42,34 @@ export function feedbackPackageInput(dir: string, input: string, draft: boolean)
  */
 export function draftHandoffFiles(artifact: JsonObject, raw: Json[]): { base: string; files: JsonObject[] } {
   const input = String(((artifact.review_read as JsonObject).argv as Json[])[2]);
-  if (isAbsolute(input) || input.includes('\\')) fail('CORRECTION_APPLIED_INVALID', `feedback package ${input} is not project-relative; record the correction again with --feedback-file relative to the project`);
+  if (input.includes('\0') || isAbsolute(input) || input.includes('\\')) fail('CORRECTION_APPLIED_INVALID', `feedback package ${input} is not project-relative; record the correction again with --feedback-file relative to the project`);
   const base = posix.normalize(manifestInput(input) ? posix.dirname(input) : input).replace(/\/+$/, '') || '.';
   if (outsideProject(base)) fail('CORRECTION_APPLIED_INVALID', `feedback package ${input} is outside the project; read the review feedback from the package inside the project`);
-  return { base, files: raw.filter(isObject).map(f => {
-    if (!text(f.path) || f.path.includes('\\') || posix.isAbsolute(f.path)) fail('CORRECTION_APPLIED_INVALID', `handoff path ${JSON.stringify(f.path)} is not a literal package-relative path`);
+  const files: JsonObject[] = [];
+  for (let i = 0; i < raw.length; i++) {
+    if (!Object.hasOwn(raw, i)) fail('CORRECTION_APPLIED_INVALID', 'handoff files must not contain sparse holes');
+    const f = raw[i];
+    if (!isObject(f)) fail('CORRECTION_APPLIED_INVALID', 'expected a handoff file object');
+    if (!text(f.path) || f.path.includes('\0') || f.path.includes('\\') || posix.isAbsolute(f.path)) fail('CORRECTION_APPLIED_INVALID', `handoff path ${JSON.stringify(f.path)} is not a literal package-relative path`);
     const path = posix.normalize(posix.join(base, f.path));
     if (outsideProject(path)) fail('CORRECTION_APPLIED_INVALID', `handoff path ${f.path} resolves outside the project from package ${base}`);
-    return { ...f, path };
-  }) };
+    files.push({ ...f, path });
+  }
+  return { base, files };
 }
 
 /** Numbered handoffs bind each package file once, relative to out/check. */
 export function rigHandoffFiles(raw: Json[]): JsonObject[] {
-  return raw.map(file => {
-    if (!isObject(file) || !text(file.path)) fail('CORRECTION_APPLIED_INVALID', 'expected a handoff file path');
-    return { ...file, path: posix.normalize(`out/check/${file.path}`) };
-  });
+  const files: JsonObject[] = [];
+  for (let i = 0; i < raw.length; i++) {
+    if (!Object.hasOwn(raw, i)) fail('CORRECTION_APPLIED_INVALID', 'handoff files must not contain sparse holes');
+    const file = raw[i];
+    if (!isObject(file) || !text(file.path) || file.path.includes('\0') || file.path.includes('\\') || posix.isAbsolute(file.path)) {
+      fail('CORRECTION_APPLIED_INVALID', 'expected a literal handoff file path');
+    }
+    const path = posix.normalize(`out/check/${file.path}`);
+    if (outsideProject(path)) fail('CORRECTION_APPLIED_INVALID', `handoff path ${file.path} resolves outside the project`);
+    files.push({ ...file, path });
+  }
+  return files;
 }
